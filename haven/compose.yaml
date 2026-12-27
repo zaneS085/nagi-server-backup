@@ -10,7 +10,7 @@ services:
       HAVEN_REQUIRE_DISCORD_MEMBERSHIP: "true"
       HAVEN_DISCORD_EXEMPT_USER_IDS: "3"
       HAVEN_DISCORD_ISSUER: https://source.zanes2006.top/_discord/oidc
-      HAVEN_DISCORD_GUILD_ID: "1578334002509774848"
+      HAVEN_DISCORD_GUILD_ID: "1577637153989460028"
       HAVEN_OIDC_HOSTS: chat.zanes2006.top,source.zanes2006.top
       FORCE_HTTP: "true"
       PUBLIC_URL: https://source.zanes2006.top

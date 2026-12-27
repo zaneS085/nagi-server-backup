@@ -20,7 +20,7 @@ services:
     environment:
       HAVEN_PRIMARY_HOST: source.zanes2006.top
       DISCORD_CLIENT_ID: "1578332346220806144"
-      DISCORD_GUILD_ID: "1578334002509774848"
+      DISCORD_GUILD_ID: "1577637153989460028"
       HAVEN_HOSTS: "chat.zanes2006.top,source.zanes2006.top"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/verify',{headers:{'X-Haven-Host':'source.zanes2006.top'}}).then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
