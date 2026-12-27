@@ -3533,7 +3533,7 @@
           }
         }
       }
-      author = (author || (typeof window.t === 'function' ? window.t('voice.someone') : '') || 'Someone').trim();
+      author = (author || (typeof window.t === 'function' ? window.t('voice.someone') : '') || 'Someone').trim().replace(/^\[BOT\]\s+/i, '');
       const cleanBody = extractCleanQuotedText(rawContent);
       const media = extractQuoteMedia(cleanBody);
       const preview = formatQuotePreview(cleanBody) || (app._replyPreviewText?.(rawContent) || '').trim() || (isZh() ? '[消息]' : '[Message]');
@@ -4613,24 +4613,53 @@
       return { lang: txUserLang, resolved: txUserResolved };
     }
 
-    function stripBotPrefixText(el) {
+    function stripBotPrefixText(el, everywhere = false) {
       if (!el) return;
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      const first = walker.nextNode();
-      if (first && typeof first.nodeValue === 'string' && /^\[BOT\]\s+/i.test(first.nodeValue)) {
-        first.nodeValue = first.nodeValue.replace(/^\[BOT\]\s+/i, '');
+      let node;
+      while ((node = walker.nextNode())) {
+        if (typeof node.nodeValue !== 'string' || !node.nodeValue.trim()) continue;
+        if (everywhere) {
+          if (/\[BOT\]\s+/i.test(node.nodeValue)) {
+            node.nodeValue = node.nodeValue.replace(/\[BOT\]\s+/gi, '');
+          }
+        } else {
+          if (/^\[BOT\]\s+/i.test(node.nodeValue)) {
+            node.nodeValue = node.nodeValue.replace(/^\[BOT\]\s+/i, '');
+          }
+          break;
+        }
       }
     }
 
     function decorateMessageElements(root) {
       if (!root || !root.querySelectorAll) return;
 
-      // 1. Replace [BOT] prefix & BOT badge on Discord-bridged / webhook messages with clean Discord suffix
+      // 1. Replace [BOT] prefix & BOT badge on Discord-bridged / webhook messages across replies, threads, pins, search, forum
       root.querySelectorAll(
-        '.webhook-message .message-author, .thread-message .thread-msg-author, .reply-preview-author, .pinned-item .pinned-author, .reply-bar-author'
-      ).forEach(stripBotPrefixText);
+        '.webhook-message .message-author, .reply-banner .reply-author, .thread-message .thread-msg-author, #thread-parent-name, .thread-list-author, .forum-topic-author, .pinned-item-author, .search-result-author, .chat-blockquote-author'
+      ).forEach((el) => stripBotPrefixText(el, false));
 
-      root.querySelectorAll('.webhook-message .bot-badge, .thread-message .bot-badge, .pinned-item .bot-badge').forEach((badge) => {
+      root.querySelectorAll('#reply-preview-text, #thread-reply-preview-text, #dm-pip-reply-preview-text').forEach((el) => {
+        stripBotPrefixText(el, true);
+      });
+
+      root.querySelectorAll('.thread-message[data-username]').forEach((el) => {
+        if (/^\[BOT\]\s+/i.test(el.dataset.username || '')) {
+          el.dataset.username = el.dataset.username.replace(/^\[BOT\]\s+/i, '');
+        }
+      });
+
+      root.querySelectorAll('.thread-participant-avatar[title]').forEach((el) => {
+        const title = el.getAttribute('title') || '';
+        if (/^\[BOT\]\s+/i.test(title)) {
+          const clean = title.replace(/^\[BOT\]\s+/i, '');
+          el.setAttribute('title', clean);
+          if (el.hasAttribute('alt')) el.setAttribute('alt', clean);
+        }
+      });
+
+      root.querySelectorAll('.webhook-message .bot-badge, .thread-message .bot-badge, .pinned-item .bot-badge, .search-result-item .bot-badge').forEach((badge) => {
         if (badge.dataset.nagiDiscordStyled === '1') return;
         badge.dataset.nagiDiscordStyled = '1';
         badge.classList.add('nagi-discord-suffix');
@@ -4664,26 +4693,45 @@
       });
     }
 
-    let decorateRaf = 0;
-    function scheduleDecorateMessages() {
-      if (decorateRaf) return;
-      decorateRaf = requestAnimationFrame(() => {
-        decorateRaf = 0;
-        const targets = [
-          document.getElementById('messages'),
-          document.getElementById('thread-messages'),
-          document.getElementById('pinned-list'),
-          document.getElementById('search-results'),
-          document.getElementById('reply-bar'),
-        ];
-        targets.forEach(t => { if (t) decorateMessageElements(t); });
+    const DECORATE_CONTAINER_IDS = [
+      'messages',
+      'thread-messages',
+      'thread-parent-meta',
+      'thread-reply-bar',
+      'pinned-list',
+      'search-panel-list',
+      'threads-list-body',
+      'reply-bar',
+      'dm-pip-messages',
+      'dm-pip-reply-bar',
+    ];
+
+    const decorateObservers = [];
+    let decorateQueued = false;
+    function runDecorateMessages() {
+      decorateQueued = false;
+      DECORATE_CONTAINER_IDS.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) decorateMessageElements(el);
       });
+      decorateObservers.forEach((obs) => obs.takeRecords());
+    }
+    function scheduleDecorateMessages() {
+      if (decorateQueued) return;
+      decorateQueued = true;
+      Promise.resolve().then(runDecorateMessages);
     }
 
-    ['messages', 'thread-messages', 'pinned-list', 'search-results', 'reply-bar'].forEach((id) => {
+    DECORATE_CONTAINER_IDS.forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
-      new MutationObserver(scheduleDecorateMessages).observe(el, { childList: true, subtree: true });
+      const isTextBar = id === 'thread-parent-meta' || id === 'reply-bar' || id === 'thread-reply-bar' || id === 'dm-pip-reply-bar';
+      const obs = new MutationObserver(scheduleDecorateMessages);
+      obs.observe(
+        el,
+        isTextBar ? { childList: true, subtree: true, characterData: true } : { childList: true, subtree: true }
+      );
+      decorateObservers.push(obs);
     });
 
     function extractMessageId(msgEl) {
