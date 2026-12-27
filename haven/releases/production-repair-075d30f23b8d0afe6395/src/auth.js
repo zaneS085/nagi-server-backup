@@ -766,7 +766,7 @@ const discordMembership = require('./discord-membership');
 
 function discordLoginError(res, status) {
   if (status === 'denied') return res.status(403).json({
-    error: '此账号已失去 Discord 服务器访问资格。重新加入并完成成员验证后，请重新登录。',
+    error: '需要加入 https://discord.gg/AQXXFA5Cg 并完成成员验证后才可以使用，加入后请重新登录。',
     code: 'discord_membership_required',
   });
   return res.status(503).json({ error: '暂时无法验证 Discord 成员资格，请稍后重试。', code: 'discord_membership_unavailable' });

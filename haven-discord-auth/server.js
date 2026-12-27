@@ -44,6 +44,67 @@ function plain(response, status, message) {
   response.end(message);
 }
 
+const DISCORD_INVITE_URL = 'https://discord.gg/AQXXFA5Cg';
+
+function membershipRequiredPage(response) {
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>需要加入 Discord 服务器</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #eceee9; color: #24332a;
+  }
+  .card {
+    width: 100%; max-width: 460px; padding: 28px 26px; border-radius: 18px;
+    background: #ffffff; border: 1px solid rgba(36, 51, 42, 0.1);
+    box-shadow: 0 12px 32px rgba(24, 38, 30, 0.08);
+  }
+  h1 { margin: 0 0 12px; font-size: 1.15rem; font-weight: 700; }
+  p { margin: 0 0 18px; line-height: 1.65; font-size: 0.96rem; color: #46574c; word-break: break-word; }
+  a.link { color: #2d6a4f; font-weight: 600; text-decoration: underline; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 10px 18px; border-radius: 11px; text-decoration: none; font-weight: 600; font-size: 0.94rem;
+  }
+  .btn-primary { background: #5865F2; color: #ffffff; }
+  .btn-primary:hover { background: #4752C4; }
+  .btn-secondary { background: rgba(36, 51, 42, 0.07); color: #24332a; }
+  .btn-secondary:hover { background: rgba(36, 51, 42, 0.13); }
+  @media (prefers-color-scheme: dark) {
+    body { background: #161413; color: #efeae4; }
+    .card { background: #211e1c; border-color: rgba(255, 255, 255, 0.09); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45); }
+    p { color: #c4bcb4; }
+    a.link { color: #8fd3b4; }
+    .btn-secondary { background: rgba(255, 255, 255, 0.08); color: #efeae4; }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.14); }
+  }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>需要加入 Discord 服务器才可以使用</h1>
+    <p>需要加入 <a class="link" href="${DISCORD_INVITE_URL}" target="_blank" rel="noopener noreferrer">${DISCORD_INVITE_URL}</a> 才可以使用。加入服务器后，请重新打开网站。</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="${DISCORD_INVITE_URL}" target="_blank" rel="noopener noreferrer">加入 Discord 服务器</a>
+      <a class="btn btn-secondary" href="/">返回重新登录</a>
+    </div>
+  </main>
+</body>
+</html>`;
+  response.writeHead(403, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+  });
+  response.end(html);
+}
+
 function redirect(response, location, cookies = []) {
   if (cookies.length) response.setHeader('Set-Cookie', cookies);
   response.writeHead(302, { Location: location });
@@ -197,7 +258,7 @@ function createGate({ hosts, clientId, guildId, discordFetch = fetch, time = Dat
       throw new Error('Invalid authorization grant');
     }
     if (!await checkMembership(grant.access_token)) {
-      return plain(response, 403, '此网站仅供「ZaneS085的服务器」成员使用。加入 Discord 服务器后，请重新打开网站。');
+      return membershipRequiredPage(response);
     }
     const profile = sso ? await getDiscordProfile(grant.access_token) : null;
     if (sessions.size >= MAX_RECORDS) return plain(response, 503, '请稍后再试。');
