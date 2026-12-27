@@ -1365,7 +1365,13 @@
 
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', () => syncMobileKeyboardState());
-      window.visualViewport.addEventListener('scroll', () => syncMobileKeyboardState());
+      window.visualViewport.addEventListener('scroll', () => {
+        if (!vvWasKbOpen && !isTextInputEl(document.activeElement)) {
+          const curH = Math.round(window.visualViewport.height || 0);
+          if (Math.abs(curH - vvLastAppliedH) < 4) return;
+        }
+        syncMobileKeyboardState();
+      });
     }
     window.addEventListener('resize', () => {
       syncMetaThemeColor();
@@ -3044,6 +3050,10 @@
         scheduleNextCameo(20000, 32000);
         return;
       }
+      if (document.body.classList.contains('nagi-forum-view') || document.getElementById('messages')?.classList.contains('forum-view')) {
+        scheduleNextCameo(24000, 40000);
+        return;
+      }
       if (!mainEl || !messageArea || messageArea.style.display === 'none') {
         scheduleNextCameo(18000, 30000);
         return;
@@ -4009,11 +4019,14 @@
       const areaHidden = !messageArea || messageArea.style.display === 'none';
       const composerHidden = !messageInputArea || messageInputArea.style.display === 'none';
       const inputDisabled = !!messageInput?.disabled;
+      const isForumView = !!document.getElementById('messages')?.classList.contains('forum-view');
+      document.body.classList.toggle('nagi-forum-view', isForumView);
+      if (isForumView) dismissActiveCameo(true);
       if (quickStrip) {
-        quickStrip.hidden = areaHidden || composerHidden || inputDisabled;
+        quickStrip.hidden = areaHidden || composerHidden || inputDisabled || isForumView;
       }
       if (composerMascot) {
-        composerMascot.hidden = areaHidden || composerHidden;
+        composerMascot.hidden = areaHidden || composerHidden || (isForumView && window.innerWidth <= 768);
       }
       syncMainQuoteBarVisibility();
       if (!areaHidden && !composerHidden) {
@@ -4030,6 +4043,12 @@
         attributes: true, attributeFilter: ['style', 'hidden'],
       });
     });
+    const forumWatchEl = document.getElementById('messages');
+    if (forumWatchEl) {
+      new MutationObserver(syncQuickStripVisibility).observe(forumWatchEl, {
+        attributes: true, attributeFilter: ['class'],
+      });
+    }
     if (messageInput) {
       new MutationObserver(syncQuickStripVisibility).observe(messageInput, {
         attributes: true, attributeFilter: ['disabled'],
@@ -4215,7 +4234,300 @@
     let hookedFullReaction = false;
     let hookedStatusPicker = false;
     let hookedOnlineProfiles = false;
+    let hookedScrollGuard = false;
     const onlineProfileSig = new Map();
+
+    // 8d-2. Mobile & iOS WebKit Smooth History Scroll Guard
+    // Replaces competing stale-anchor scroll compensators on #messages (app-feed-anchor +
+    // app-media _lazyHoldAnchor + _prependMessages triple-trim) with:
+    //  - Pure offscreen above-viewport ResizeObserver delta (never mistakes user swipe for drift)
+    //  - iOS WebKit momentum halt before history prepend/top-trim so compositor inertia never snaps back to 0
+    //  - Larger 280-message DOM window with bottom-only trim on prepend (never discards freshly loaded history)
+    function installSmoothScrollGuard(app) {
+      const sc = document.getElementById('messages');
+      if (!sc || !app) return false;
+      if (typeof app._prependMessages !== 'function' || typeof app._appendMessages !== 'function') return false;
+
+      let isUserTouching = false;
+      let isRestoringScroll = false;
+      const MAX_DOM_MESSAGES = 280;
+      const isCoarseTouch = () => {
+        try {
+          return !!(window.matchMedia?.('(pointer: coarse)')?.matches || ('ontouchstart' in window) || navigator.maxTouchPoints > 0);
+        } catch {
+          return false;
+        }
+      };
+
+      sc.addEventListener('touchstart', () => { isUserTouching = true; }, { passive: true });
+      const endTouch = () => { isUserTouching = false; };
+      sc.addEventListener('touchend', endTouch, { passive: true });
+      sc.addEventListener('touchcancel', endTouch, { passive: true });
+
+      // 1. Replace app._feedAnchor on #messages with pure above-viewport ResizeObserver delta
+      if (app._feedAnchor) {
+        try { app._feedAnchor.ro?.disconnect(); } catch { /* ignore */ }
+        try { app._feedAnchor.mo?.disconnect(); } catch { /* ignore */ }
+      }
+      const heights = new WeakMap();
+      const seedHeights = (nodes) => {
+        for (const n of nodes) {
+          if (n && n.nodeType === 1 && n.dataset?.msgId) {
+            heights.set(n, n.getBoundingClientRect().height);
+          }
+        }
+      };
+      const feedRo = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+        if (sc.clientHeight <= 0) {
+          for (const e of entries) heights.delete(e.target);
+          return;
+        }
+        let totalGrew = 0;
+        let aboveDelta = 0;
+        let changed = false;
+        const scTop = sc.getBoundingClientRect().top;
+        for (const e of entries) {
+          const el = e.target;
+          const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
+          const before = heights.get(el);
+          heights.set(el, h);
+          if (before === undefined) continue;
+          const diff = h - before;
+          if (Math.abs(diff) < 0.5) continue;
+          changed = true;
+          totalGrew += diff;
+          // Only elements strictly ABOVE the top edge of #messages push the reader's view
+          if (el.getBoundingClientRect().bottom <= scTop + 4) {
+            aboveDelta += diff;
+          }
+        }
+        if (!changed || isRestoringScroll || app._suppressCoupleCheck) return;
+
+        // Preserve pinned edit-box anchoring when editing a message
+        const pin = app._feedPinnedEdit;
+        if (pin && pin.el && pin.el.isConnected && sc.contains(pin.el)) {
+          const drift = pin.el.getBoundingClientRect().top - pin.top;
+          if (Math.abs(drift) >= 1) sc.scrollTop += drift;
+          return;
+        }
+
+        if (app._isForumFeed?.()) return;
+        const live = app._noMoreFuture !== false;
+        const gapBefore = (sc.scrollHeight - totalGrew) - sc.scrollTop - sc.clientHeight;
+        if (live && !isUserTouching && (app._coupledToBottom || gapBefore <= 44)) {
+          app._coupledToBottom = true;
+          sc.scrollTop = sc.scrollHeight;
+          return;
+        }
+        if (Math.abs(aboveDelta) >= 1) {
+          sc.scrollTop += aboveDelta;
+        }
+      }) : null;
+
+      const watchNode = (n) => {
+        if (feedRo && n && n.nodeType === 1 && n.dataset?.msgId) feedRo.observe(n);
+      };
+      const unwatchNode = (n) => {
+        if (feedRo && n && n.nodeType === 1) {
+          try { feedRo.unobserve(n); } catch { /* ignore */ }
+        }
+      };
+      [...sc.children].forEach(watchNode);
+      const feedMo = typeof MutationObserver === 'function' ? new MutationObserver((muts) => {
+        for (const m of muts) {
+          m.removedNodes.forEach(unwatchNode);
+          m.addedNodes.forEach(watchNode);
+        }
+      }) : null;
+      if (feedMo) feedMo.observe(sc, { childList: true });
+      app._feedAnchor = { el: null, top: 0, st: sc.scrollTop, heights, ro: feedRo, mo: feedMo };
+
+      // 2. Stop app-media _lazyHoldAnchor / _lazyRecordAnchor from fighting #messages scroll
+      if (typeof app._lazyHoldAnchor === 'function') {
+        const origLazyHold = app._lazyHoldAnchor.bind(app);
+        app._lazyHoldAnchor = function (targetSc) {
+          if (targetSc && targetSc.id === 'messages') return;
+          return origLazyHold(targetSc);
+        };
+      }
+      if (typeof app._lazyRecordAnchor === 'function') {
+        const origLazyRecord = app._lazyRecordAnchor.bind(app);
+        app._lazyRecordAnchor = function (targetSc) {
+          if (targetSc && targetSc.id === 'messages') return;
+          return origLazyRecord(targetSc);
+        };
+      }
+
+      // Helper to find the first visible message inside #messages
+      const findVisibleAnchor = () => {
+        const cr = sc.getBoundingClientRect();
+        for (const child of sc.querySelectorAll('.message, .message-compact')) {
+          const r = child.getBoundingClientRect();
+          if (r.bottom > cr.top && r.top < cr.bottom) {
+            return { el: child, offset: r.top - cr.top };
+          }
+        }
+        return { el: null, offset: 0 };
+      };
+
+      const realignToAnchor = (anchorEl, anchorOffset) => {
+        if (!anchorEl || !anchorEl.isConnected || !sc.contains(anchorEl)) return;
+        const cr = sc.getBoundingClientRect();
+        const ar = anchorEl.getBoundingClientRect();
+        const drift = (ar.top - cr.top) - anchorOffset;
+        if (Math.abs(drift) > 0.5) sc.scrollTop += drift;
+      };
+
+      // 3. Upgrade _prependMessages: iOS momentum-safe, bottom-only trim, 280-message window
+      app._prependMessages = function (messages) {
+        if (!Array.isArray(messages) || !messages.length) return;
+        this._suppressCoupleCheck = true;
+        isRestoringScroll = true;
+
+        const { el: anchorEl, offset: anchorOffset } = findVisibleAnchor();
+        const fragment = document.createDocumentFragment();
+        const addedEls = [];
+        messages.forEach((msg, i) => {
+          const prevMsg = i > 0 ? messages[i - 1] : null;
+          const el = this._createMessageEl(msg, prevMsg);
+          fragment.appendChild(el);
+          addedEls.push(el);
+        });
+
+        const hBefore = sc.scrollHeight;
+        const stBefore = sc.scrollTop;
+        const pauseMomentum = isCoarseTouch() && !isUserTouching;
+        if (pauseMomentum) {
+          sc.style.overflowY = 'hidden';
+          void sc.offsetHeight;
+        }
+
+        sc.insertBefore(fragment, sc.firstChild);
+
+        const deltaH = sc.scrollHeight - hBefore;
+        sc.scrollTop = stBefore + deltaH;
+        realignToAnchor(anchorEl, anchorOffset);
+
+        // Trim ONLY from the bottom (below viewport -> zero scrollTop shift) when over 280 messages
+        let trimmedBottom = false;
+        while (sc.children.length > MAX_DOM_MESSAGES && sc.lastElementChild && sc.lastElementChild !== anchorEl) {
+          sc.removeChild(sc.lastElementChild);
+          trimmedBottom = true;
+        }
+        if (trimmedBottom) {
+          this._noMoreFuture = false;
+          const last = sc.lastElementChild;
+          if (last && last.dataset && last.dataset.msgId) {
+            this._newestMsgId = parseInt(last.dataset.msgId, 10);
+          }
+        }
+
+        if (pauseMomentum) {
+          sc.style.overflowY = '';
+          realignToAnchor(anchorEl, anchorOffset);
+        }
+
+        // Extend debounce so momentum residual never cascade-fires another history fetch
+        this._historyDebounce = Date.now() + 450;
+
+        // Post-insert media/embed/E2E wiring on newly prepended nodes
+        for (const el of addedEls) {
+          if (!sc.contains(el)) continue;
+          this._fetchLinkPreviews?.(el);
+          this._setupVideos?.(el);
+          this._decryptE2EImages?.(el);
+          this._decryptE2EFiles?.(el);
+          if (this._isDmContainer?.(el)) this._enforceDmLinkPolicy?.(el);
+          this._wireBurnMessages?.(el);
+        }
+        scheduleDecorateMessages();
+
+        // Hold suppression for 2 animation frames & verify iOS did not bounce scrollTop back to 0
+        requestAnimationFrame(() => {
+          if (!isUserTouching) realignToAnchor(anchorEl, anchorOffset);
+          seedHeights(addedEls);
+          requestAnimationFrame(() => {
+            if (!isUserTouching) realignToAnchor(anchorEl, anchorOffset);
+            this._suppressCoupleCheck = false;
+            isRestoringScroll = false;
+          });
+        });
+      };
+
+      // 4. Upgrade _appendMessages (forward pagination): matching 280-message window + momentum-safe top trim
+      app._appendMessages = function (messages) {
+        if (!Array.isArray(messages) || !messages.length) return;
+        const wasAtBottom = this._coupledToBottom;
+        this._suppressCoupleCheck = true;
+        isRestoringScroll = true;
+
+        const { el: anchorEl, offset: anchorOffset } = findVisibleAnchor();
+        const fragment = document.createDocumentFragment();
+        const addedEls = [];
+        messages.forEach((msg, i) => {
+          const prevMsg = i > 0 ? messages[i - 1] : this._groupInfoFromElement?.(sc.lastElementChild);
+          const el = this._createMessageEl(msg, prevMsg);
+          fragment.appendChild(el);
+          addedEls.push(el);
+        });
+        sc.appendChild(fragment);
+
+        let trimmedTop = false;
+        if (sc.children.length > MAX_DOM_MESSAGES) {
+          const pauseMomentum = isCoarseTouch() && !isUserTouching && !wasAtBottom;
+          if (pauseMomentum) {
+            sc.style.overflowY = 'hidden';
+            void sc.offsetHeight;
+          }
+          const hBefore = sc.scrollHeight;
+          while (sc.children.length > MAX_DOM_MESSAGES && sc.firstElementChild && sc.firstElementChild !== anchorEl) {
+            sc.removeChild(sc.firstElementChild);
+            trimmedTop = true;
+          }
+          if (trimmedTop && !wasAtBottom) {
+            sc.scrollTop -= (hBefore - sc.scrollHeight);
+            realignToAnchor(anchorEl, anchorOffset);
+          }
+          if (pauseMomentum) {
+            sc.style.overflowY = '';
+            realignToAnchor(anchorEl, anchorOffset);
+          }
+        }
+
+        const firstChild = sc.firstElementChild;
+        if (firstChild && firstChild.dataset && firstChild.dataset.msgId) {
+          this._oldestMsgId = parseInt(firstChild.dataset.msgId, 10);
+        }
+        if (trimmedTop) this._noMoreHistory = false;
+
+        this._historyDebounce = Date.now() + 450;
+
+        for (const el of addedEls) {
+          if (!sc.contains(el)) continue;
+          this._fetchLinkPreviews?.(el);
+          this._setupVideos?.(el);
+          this._decryptE2EImages?.(el);
+          this._decryptE2EFiles?.(el);
+          if (this._isDmContainer?.(el)) this._enforceDmLinkPolicy?.(el);
+          this._wireBurnMessages?.(el);
+        }
+        scheduleDecorateMessages();
+
+        if (messages.length > 0) this._markRead?.(messages[messages.length - 1].id);
+        if (wasAtBottom) this._scrollToBottom?.(true);
+
+        requestAnimationFrame(() => {
+          if (!wasAtBottom && trimmedTop && !isUserTouching) realignToAnchor(anchorEl, anchorOffset);
+          seedHeights(addedEls);
+          requestAnimationFrame(() => {
+            this._suppressCoupleCheck = false;
+            isRestoringScroll = false;
+          });
+        });
+      };
+
+      return true;
+    }
 
     function tryHookApp() {
       const app = window.app;
@@ -4521,6 +4833,9 @@
         };
       }
 
+      if (!hookedScrollGuard && app._feedAnchor && typeof app._prependMessages === 'function' && typeof app._appendMessages === 'function') {
+        hookedScrollGuard = installSmoothScrollGuard(app);
+      }
       if (!lastChannelDone && app._channelsListGotResponse) {
         setTimeout(() => maybeRestoreLastChannel(app), 0);
       }
@@ -4532,7 +4847,7 @@
       return hookedStickers && gotStickers && hookedDrafts && hookedQuotes && hookedThreadQuotes
         && hookedSwitch && hookedChannels && hookedMigrate && hookedGifPicker && hookedEmojiPicker
         && hookedReactionPicker && hookedFullReaction && hookedStatusPicker && hookedOnlineProfiles
-        && lastChannelDone;
+        && hookedScrollGuard && lastChannelDone;
     }
 
     let polls = 0;

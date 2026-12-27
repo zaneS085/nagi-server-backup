@@ -4,7 +4,7 @@ Secret-free backup of the live production server code, custom Nagi Pond UI, Disc
 
 - **Snapshot Date**: 2026-12-28
 - **Haven Base Image**: `ghcr.io/ancsemi/haven@sha256:2eee43f460e3ebdb9de310e49c102b87505ed7cc57f25e86d3d9ffdc74fef47e` (v4.31.1)
-- **Active Frontend Release**: `dd701ff35a1c49078ec5`
+- **Active Frontend Release**: `e26aba78469e2b6b298b`
 - **Live Domains**: `https://source.zanes2006.top`, `https://chat.zanes2006.top`
 
 ## Directory Layout
