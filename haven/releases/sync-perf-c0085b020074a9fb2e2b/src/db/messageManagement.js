@@ -85,7 +85,7 @@ function listPins(db, channelId, floor) {
     ? 'AND m.channel_id = pm.channel_id AND m.thread_id IS NULL AND m.destruct_at IS NULL AND COALESCE(m.burn_seconds, 0) = 0'
     : '';
   return db.prepare(`
-    SELECT m.id, m.content, m.created_at, m.edited_at, m.is_webhook, m.webhook_username, m.webhook_avatar,
+    SELECT m.id, m.content, m.created_at, m.edited_at, m.is_webhook, m.webhook_username, m.webhook_avatar, m.discord_message_id,
            COALESCE(m.webhook_username, u.display_name, u.username, '[Deleted User]') as username, u.id as user_id,
            pm.pinned_at, CASE WHEN pm.pinned_by IS NULL THEN 'Discord' ELSE COALESCE(pb.display_name, pb.username, '[Deleted User]') END as pinned_by
     FROM pinned_messages pm
@@ -102,7 +102,7 @@ function formatPins(pins) {
     pin.created_at = utcStamp(pin.created_at);
     pin.edited_at = utcStamp(pin.edited_at);
     pin.pinned_at = utcStamp(pin.pinned_at);
-    if (pin.is_webhook) pin.username = `[BOT] ${pin.webhook_username || 'Bot'}`;
+    if (pin.is_webhook) pin.username = pin.discord_message_id ? (pin.webhook_username || 'Discord') : `[BOT] ${pin.webhook_username || 'Bot'}`;
   }
   return pins;
 }

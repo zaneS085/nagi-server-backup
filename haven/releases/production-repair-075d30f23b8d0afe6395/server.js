@@ -1643,6 +1643,7 @@ require('./src/routes/link-preview')({ app });
 
 // ── Release notes for the "What's new" popup: src/routes/changelog.js ──
 require('./src/routes/changelog')({ app, verifyToken });
+require('./src/haven-translate')({ app, getDb: () => require('./src/database').getDb(), verifyToken });
 
 // ── Games list endpoint: discover available games ──
 app.get('/api/games', (req, res) => {
@@ -3316,7 +3317,7 @@ initFerry({
           title: title || undefined,
           tags: tagList || undefined,
           created_at: new Date().toISOString(),
-          username: `[BOT] ${username}`,
+          username,
           user_id: null,
           avatar: avatarUrl || null,
           avatar_shape: 'square',
@@ -3406,7 +3407,7 @@ initFerry({
           // Marked like every relayed author in channel history, so a Discord
           // nickname cannot pass for a Haven member's name. The stored and
           // webhook_username copies stay bare, so the prefix is added once.
-          username: `[BOT] ${username}`,
+          username,
           user_id: null,
           avatar: avatarUrl || null,
           avatar_shape: 'square',

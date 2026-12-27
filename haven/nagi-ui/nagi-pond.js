@@ -119,6 +119,10 @@
     snowflake:     '<line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/>',
     link:          '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
     externalLink:  '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    translate:     '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
+    globe:         '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    send:          '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+    undo:          '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
   };
 
   function svg(name, extraClass) {
@@ -2809,6 +2813,7 @@
         'upload-progress-bar',
         'read-only-note',
         'nagi-quick-strip',
+        'nagi-draft-tx-bar',
         'nagi-quote-bar',
         'message-input-area',
       ];
@@ -2831,7 +2836,7 @@
       const firstDockBar = [
         'timeout-notice', 'reply-bar', 'image-queue-bar', 'tag-queue-bar',
         'tag-frequent-bar', 'upload-progress-bar', 'read-only-note',
-        'nagi-quick-strip', 'nagi-quote-bar', 'message-input-area',
+        'nagi-quick-strip', 'nagi-draft-tx-bar', 'nagi-quote-bar', 'message-input-area',
       ].map(id => document.getElementById(id)).find(el => el && el.parentNode === parent);
       if (firstDockBar && composerMascot.nextElementSibling !== firstDockBar) {
         parent.insertBefore(composerMascot, firstDockBar);
@@ -3203,7 +3208,10 @@
     function clampMobileComposerPicker(picker) {
       if (!picker || clampingPickers.has(picker) || !isNagiTheme() || window.innerWidth > 768) return;
       if (picker.style.display === 'none' || !picker.style.display) return;
-      const anchor = (quickStrip && quickStrip.offsetParent !== null) ? quickStrip : messageInputArea;
+      const draftEl = document.getElementById('nagi-draft-tx-bar');
+      const anchor = (draftEl && !draftEl.hidden && draftEl.offsetParent !== null)
+        ? draftEl
+        : ((quickStrip && quickStrip.offsetParent !== null) ? quickStrip : messageInputArea);
       const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
       let bottomPx = 112;
       if (anchor) {
@@ -3230,7 +3238,10 @@
         rootEl.style.removeProperty('--nagi-dock-offset');
         return;
       }
-      const anchor = (quickStrip && quickStrip.offsetParent !== null) ? quickStrip : messageInputArea;
+      const draftEl = document.getElementById('nagi-draft-tx-bar');
+      const anchor = (draftEl && !draftEl.hidden && draftEl.offsetParent !== null)
+        ? draftEl
+        : ((quickStrip && quickStrip.offsetParent !== null) ? quickStrip : messageInputArea);
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
       if (!rect || rect.height <= 0) return;
@@ -4534,6 +4545,860 @@
     }, 100);
     tryHookApp();
 
+    // 8e. Discord Suffix Badge (replace "[BOT] name [BOT]" with clean "name [Discord]")
+    //     + 8f. Private Per-Message Translation, Reply Translator, Language Prefs & Draft Translator
+    const TX_LANG_OPTIONS = [
+      { value: 'Chinese', label: '简体中文 (Chinese)' },
+      { value: 'Traditional Chinese', label: '繁體中文 (Traditional Chinese)' },
+      { value: 'English', label: 'English' },
+      { value: 'Japanese', label: '日本語 (Japanese)' },
+      { value: 'Korean', label: '한국어 (Korean)' },
+      { value: 'Thai', label: 'ไทย (Thai)' },
+      { value: 'Vietnamese', label: 'Tiếng Việt (Vietnamese)' },
+      { value: 'Indonesian', label: 'Bahasa Indonesia (Indonesian)' },
+      { value: 'Spanish', label: 'Español (Spanish)' },
+      { value: 'French', label: 'Français (French)' },
+      { value: 'German', label: 'Deutsch (German)' },
+      { value: 'Russian', label: 'Русский (Russian)' },
+      { value: 'Portuguese', label: 'Português (Portuguese)' },
+      { value: 'Arabic', label: 'العربية (Arabic)' },
+      { value: 'Italian', label: 'Italiano (Italian)' },
+      { value: 'Hindi', label: 'हिन्दी (Hindi)' },
+    ];
+    const txMessageCache = new Map();
+    let txUserLang = null;
+    let txUserResolved = null;
+    let txLangLoaded = false;
+
+    function getAuthToken() {
+      try {
+        return window.app?.token || localStorage.getItem('haven_token') || '';
+      } catch {
+        return window.app?.token || '';
+      }
+    }
+
+    async function txFetch(path, opts = {}) {
+      const token = getAuthToken();
+      if (!token) throw new Error(isZh() ? '请先登录后再使用翻译' : 'Please sign in first');
+      const res = await fetch(path, {
+        method: opts.method || (opts.body !== undefined ? 'POST' : 'GET'),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(opts.body !== undefined && { 'Content-Type': 'application/json' }),
+        },
+        ...(opts.body !== undefined && { body: JSON.stringify(opts.body) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || (isZh() ? `翻译失败 (${res.status})` : `Translation failed (${res.status})`));
+      }
+      return data;
+    }
+
+    function txLangLabel(val) {
+      if (!val) return '';
+      const hit = TX_LANG_OPTIONS.find(o => o.value.toLowerCase() === String(val).toLowerCase());
+      return hit ? hit.label : String(val);
+    }
+
+    async function ensureTxLangLoaded() {
+      if (txLangLoaded) return { lang: txUserLang, resolved: txUserResolved };
+      try {
+        const data = await txFetch('/api/translate/language', { method: 'GET' });
+        txUserLang = data.lang || null;
+        txUserResolved = data.resolved || null;
+        txLangLoaded = true;
+      } catch { /* ignore prefetch errors */ }
+      return { lang: txUserLang, resolved: txUserResolved };
+    }
+
+    function stripBotPrefixText(el) {
+      if (!el) return;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const first = walker.nextNode();
+      if (first && typeof first.nodeValue === 'string' && /^\[BOT\]\s+/i.test(first.nodeValue)) {
+        first.nodeValue = first.nodeValue.replace(/^\[BOT\]\s+/i, '');
+      }
+    }
+
+    function decorateMessageElements(root) {
+      if (!root || !root.querySelectorAll) return;
+
+      // 1. Replace [BOT] prefix & BOT badge on Discord-bridged / webhook messages with clean Discord suffix
+      root.querySelectorAll(
+        '.webhook-message .message-author, .thread-message .thread-msg-author, .reply-preview-author, .pinned-item .pinned-author, .reply-bar-author'
+      ).forEach(stripBotPrefixText);
+
+      root.querySelectorAll('.webhook-message .bot-badge, .thread-message .bot-badge, .pinned-item .bot-badge').forEach((badge) => {
+        if (badge.dataset.nagiDiscordStyled === '1') return;
+        badge.dataset.nagiDiscordStyled = '1';
+        badge.classList.add('nagi-discord-suffix');
+        badge.textContent = 'Discord';
+        badge.title = isZh() ? '来自 Discord 频道同步' : 'Synced from Discord';
+      });
+
+      // 2. Inject private Translate button into message & thread toolbars
+      const zh = isZh();
+      const txTitle = zh ? '翻译（仅自己可见）' : 'Translate (only visible to you)';
+      root.querySelectorAll('.msg-toolbar .msg-toolbar-group, .thread-msg-toolbar .msg-toolbar-group').forEach((group) => {
+        const existing = group.querySelector('.nagi-msg-tx-btn');
+        if (existing) {
+          existing.setAttribute('aria-label', txTitle);
+          existing.setAttribute('data-tooltip', txTitle);
+          return;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nagi-msg-tx-btn';
+        btn.setAttribute('aria-label', txTitle);
+        btn.setAttribute('data-tooltip', txTitle);
+        btn.innerHTML = svg('translate', 'xs');
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const msgEl = btn.closest('.message, .message-compact, .thread-message');
+          if (msgEl) handleMessageTranslateClick(msgEl, false);
+        });
+        group.appendChild(btn);
+      });
+    }
+
+    let decorateRaf = 0;
+    function scheduleDecorateMessages() {
+      if (decorateRaf) return;
+      decorateRaf = requestAnimationFrame(() => {
+        decorateRaf = 0;
+        const targets = [
+          document.getElementById('messages'),
+          document.getElementById('thread-messages'),
+          document.getElementById('pinned-list'),
+          document.getElementById('search-results'),
+          document.getElementById('reply-bar'),
+        ];
+        targets.forEach(t => { if (t) decorateMessageElements(t); });
+      });
+    }
+
+    ['messages', 'thread-messages', 'pinned-list', 'search-results', 'reply-bar'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      new MutationObserver(scheduleDecorateMessages).observe(el, { childList: true, subtree: true });
+    });
+
+    function extractMessageId(msgEl) {
+      if (!msgEl) return null;
+      const raw = msgEl.dataset?.messageId || msgEl.dataset?.id || msgEl.getAttribute('data-id') || '';
+      if (/^\d+$/.test(raw)) return parseInt(raw, 10);
+      const idMatch = /^msg-(\d+)$/.exec(msgEl.id || '');
+      return idMatch ? parseInt(idMatch[1], 10) : null;
+    }
+
+    function extractMessagePlainText(msgEl) {
+      if (!msgEl) return '';
+      const parts = [];
+      const titleEl = msgEl.querySelector('.forum-topic-title, .topic-title');
+      if (titleEl && titleEl.textContent?.trim()) parts.push(titleEl.textContent.trim());
+      const contentEl = msgEl.querySelector('.message-content, .thread-msg-content');
+      if (contentEl) {
+        const clone = contentEl.cloneNode(true);
+        clone.querySelectorAll('.nagi-tx-card, .reply-quote, .msg-reactions, .message-reactions').forEach(n => n.remove());
+        const txt = (clone.innerText || clone.textContent || '').trim();
+        if (txt) parts.push(txt);
+      }
+      return parts.join('\n\n').trim();
+    }
+
+    function getTxHostContainer(msgEl) {
+      return msgEl.querySelector('.message-body, .thread-msg-body') || msgEl;
+    }
+
+    function insertTxCard(msgEl, card) {
+      const host = getTxHostContainer(msgEl);
+      const contentEl = host.querySelector('.message-content, .thread-msg-content');
+      if (contentEl && contentEl.parentNode === host) {
+        contentEl.insertAdjacentElement('afterend', card);
+      } else {
+        host.appendChild(card);
+      }
+    }
+
+    function closeTxModals() {
+      document.querySelectorAll('.nagi-tx-modal-overlay').forEach(el => el.remove());
+    }
+
+    function openTranslateLangModal(opts = {}) {
+      closeTxModals();
+      const zh = isZh();
+      const overlay = document.createElement('div');
+      overlay.className = 'nagi-tx-modal-overlay';
+      const modal = document.createElement('div');
+      modal.className = 'nagi-tx-modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+
+      const cur = txUserLang || '';
+      const isPreset = TX_LANG_OPTIONS.some(o => o.value.toLowerCase() === cur.toLowerCase());
+
+      const hdr = document.createElement('div');
+      hdr.className = 'nagi-tx-modal-head';
+      hdr.innerHTML = `<span class="nagi-tx-modal-title">${svg('globe', 'sm')}<span>${zh ? '翻译语言偏好（与 Discord 同步）' : 'Translation Language (Synced with Discord)'}</span></span>`;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'nagi-tx-icon-btn';
+      closeBtn.setAttribute('aria-label', zh ? '关闭' : 'Close');
+      closeBtn.innerHTML = svg('close', 'xs');
+      closeBtn.addEventListener('click', () => overlay.remove());
+      hdr.appendChild(closeBtn);
+
+      const desc = document.createElement('p');
+      desc.className = 'nagi-tx-modal-desc';
+      desc.textContent = opts.onboarding
+        ? (zh
+            ? '首次使用请先选择你的偏好语言：点击消息「翻译」会直接翻成该语言；草稿翻译默认翻成英文（英语用户默认翻成中文），且与 Discord 翻译 Bot 自动共用同一份偏好。'
+            : 'Choose your preferred language once: message translations convert into this language, draft translations default to English (or Chinese for English users), and preferences sync with the Discord bot.')
+        : (zh
+            ? '修改后会实时同步到 Discord 翻译 Bot，双方共用同一份语言偏好。'
+            : 'Saved preferences sync immediately with the Discord translation bot.');
+
+      const select = document.createElement('select');
+      select.className = 'nagi-tx-select';
+      TX_LANG_OPTIONS.forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.value;
+        opt.textContent = o.label;
+        if (cur && o.value.toLowerCase() === cur.toLowerCase()) opt.selected = true;
+        select.appendChild(opt);
+      });
+      const customOpt = document.createElement('option');
+      customOpt.value = '__custom__';
+      customOpt.textContent = zh ? '其他语言（自定义输入）...' : 'Other language (custom)...';
+      if (cur && !isPreset) customOpt.selected = true;
+      select.appendChild(customOpt);
+      if (!cur) select.value = zh ? 'Chinese' : 'English';
+
+      const customInput = document.createElement('input');
+      customInput.type = 'text';
+      customInput.className = 'nagi-tx-input';
+      customInput.maxLength = 30;
+      customInput.placeholder = zh ? '输入语言名称，如 Cantonese、Esperanto' : 'e.g. Cantonese, Esperanto';
+      customInput.value = (cur && !isPreset) ? cur : '';
+      customInput.style.display = select.value === '__custom__' ? 'block' : 'none';
+      select.addEventListener('change', () => {
+        const show = select.value === '__custom__';
+        customInput.style.display = show ? 'block' : 'none';
+        if (show) customInput.focus();
+      });
+
+      const errEl = document.createElement('div');
+      errEl.className = 'nagi-tx-modal-err';
+      errEl.hidden = true;
+
+      const actions = document.createElement('div');
+      actions.className = 'nagi-tx-modal-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'nagi-tx-btn-secondary';
+      cancelBtn.textContent = zh ? '取消' : 'Cancel';
+      cancelBtn.addEventListener('click', () => overlay.remove());
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'nagi-tx-btn-primary';
+      saveBtn.textContent = zh ? '保存并同步' : 'Save & Sync';
+      saveBtn.addEventListener('click', async () => {
+        const chosen = select.value === '__custom__' ? customInput.value.trim() : select.value;
+        if (!chosen) {
+          errEl.textContent = zh ? '请输入有效的语言名称' : 'Please enter a language name';
+          errEl.hidden = false;
+          return;
+        }
+        errEl.hidden = true;
+        saveBtn.disabled = true;
+        saveBtn.textContent = zh ? '保存中...' : 'Saving...';
+        try {
+          const data = await txFetch('/api/translate/language', { body: { lang: chosen } });
+          txUserLang = data.lang;
+          txUserResolved = data.resolved || null;
+          txLangLoaded = true;
+          txMessageCache.clear();
+          overlay.remove();
+          window.app?._showToast?.(
+            zh ? `已保存偏好语言：${txLangLabel(txUserLang)}` : `Language saved: ${txLangLabel(txUserLang)}`,
+            'success'
+          );
+          if (typeof opts.onSaved === 'function') opts.onSaved(txUserLang, txUserResolved);
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+          saveBtn.disabled = false;
+          saveBtn.textContent = zh ? '保存并同步' : 'Save & Sync';
+        }
+      });
+
+      actions.append(cancelBtn, saveBtn);
+      modal.append(hdr, desc, select, customInput, errEl, actions);
+      overlay.appendChild(modal);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+      document.body.appendChild(overlay);
+      (select.value === '__custom__' ? customInput : select).focus();
+    }
+
+    function openTranslateReplyModal({ msgEl, messageId, originalText, translatedText }) {
+      closeTxModals();
+      const zh = isZh();
+      const overlay = document.createElement('div');
+      overlay.className = 'nagi-tx-modal-overlay';
+      const modal = document.createElement('div');
+      modal.className = 'nagi-tx-modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+
+      const hdr = document.createElement('div');
+      hdr.className = 'nagi-tx-modal-head';
+      hdr.innerHTML = `<span class="nagi-tx-modal-title">${svg('pencil', 'sm')}<span>${zh ? '翻译回复' : 'Translate a Reply'}</span></span>`;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'nagi-tx-icon-btn';
+      closeBtn.setAttribute('aria-label', zh ? '关闭' : 'Close');
+      closeBtn.innerHTML = svg('close', 'xs');
+      closeBtn.addEventListener('click', () => overlay.remove());
+      hdr.appendChild(closeBtn);
+
+      const preview = document.createElement('div');
+      preview.className = 'nagi-tx-reply-context';
+      preview.textContent = (translatedText || originalText || '').slice(0, 360);
+
+      const replyLabel = document.createElement('label');
+      replyLabel.className = 'nagi-tx-field-label';
+      replyLabel.textContent = zh ? '你想回复的内容' : 'Your reply';
+      const replyTa = document.createElement('textarea');
+      replyTa.className = 'nagi-tx-textarea';
+      replyTa.rows = 3;
+      replyTa.maxLength = 2000;
+      replyTa.placeholder = zh ? '输入中文或任意语言，系统会自动翻译成对方消息对应的语言…' : 'Type your reply; it will be translated into the original message language...';
+
+      const langLabel = document.createElement('label');
+      langLabel.className = 'nagi-tx-field-label';
+      langLabel.textContent = zh ? '目标语言（留空 = 自动匹配原消息语言）' : 'Target language (blank = match original message)';
+      const langInput = document.createElement('input');
+      langInput.type = 'text';
+      langInput.className = 'nagi-tx-input';
+      langInput.maxLength = 30;
+      langInput.placeholder = zh ? '留空自动识别，或输入 English / Japanese 等' : 'Blank for auto, or e.g. English, Japanese';
+
+      const resultBox = document.createElement('div');
+      resultBox.className = 'nagi-tx-reply-result';
+      resultBox.hidden = true;
+
+      const errEl = document.createElement('div');
+      errEl.className = 'nagi-tx-modal-err';
+      errEl.hidden = true;
+
+      let lastTranslatedReply = '';
+
+      async function runReplyTranslate() {
+        const txt = replyTa.value.trim();
+        if (!txt) {
+          errEl.textContent = zh ? '请先输入要回复的内容' : 'Please type your reply first';
+          errEl.hidden = false;
+          return null;
+        }
+        errEl.hidden = true;
+        const data = await txFetch('/api/translate/reply', {
+          body: {
+            text: txt,
+            messageId: messageId || undefined,
+            context: originalText || '',
+            lang: langInput.value.trim(),
+          },
+        });
+        lastTranslatedReply = data.translation || '';
+        resultBox.textContent = lastTranslatedReply;
+        resultBox.hidden = !lastTranslatedReply;
+        return lastTranslatedReply;
+      }
+
+      function fillIntoComposer(translated) {
+        if (!translated) return;
+        const isThread = !!msgEl?.closest?.('#thread-messages');
+        const targetInput = isThread
+          ? (document.getElementById('thread-input') || messageInput)
+          : (messageInput || document.getElementById('message-input'));
+        if (!isThread && msgEl) {
+          const replyBtn = msgEl.querySelector('.msg-toolbar [data-action="reply"], .msg-toolbar .btn-reply');
+          if (replyBtn && !document.getElementById('reply-bar')?.offsetParent) {
+            try { replyBtn.click(); } catch { /* ignore */ }
+          }
+        }
+        if (targetInput) {
+          targetInput.value = translated;
+          targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+          if (!isThread) scheduleComposerResize();
+          targetInput.focus();
+        }
+        overlay.remove();
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'nagi-tx-modal-actions';
+
+      const previewBtn = document.createElement('button');
+      previewBtn.type = 'button';
+      previewBtn.className = 'nagi-tx-btn-secondary';
+      previewBtn.textContent = zh ? '仅翻译预览' : 'Preview';
+      previewBtn.addEventListener('click', async () => {
+        previewBtn.disabled = true;
+        previewBtn.textContent = zh ? '翻译中...' : 'Translating...';
+        try {
+          await runReplyTranslate();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        } finally {
+          previewBtn.disabled = false;
+          previewBtn.textContent = zh ? '仅翻译预览' : 'Preview';
+        }
+      });
+
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'nagi-tx-btn-primary';
+      applyBtn.textContent = zh ? '翻译并填入输入框' : 'Translate & Fill Input';
+      applyBtn.addEventListener('click', async () => {
+        applyBtn.disabled = true;
+        applyBtn.textContent = zh ? '翻译中...' : 'Translating...';
+        try {
+          const out = lastTranslatedReply && replyTa.dataset.lastSrc === `${replyTa.value}\0${langInput.value}`
+            ? lastTranslatedReply
+            : await runReplyTranslate();
+          if (out) {
+            replyTa.dataset.lastSrc = `${replyTa.value}\0${langInput.value}`;
+            fillIntoComposer(out);
+          }
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.hidden = false;
+        } finally {
+          applyBtn.disabled = false;
+          applyBtn.textContent = zh ? '翻译并填入输入框' : 'Translate & Fill Input';
+        }
+      });
+
+      actions.append(previewBtn, applyBtn);
+      modal.append(hdr, preview, replyLabel, replyTa, langLabel, langInput, resultBox, errEl, actions);
+      overlay.appendChild(modal);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+      document.body.appendChild(overlay);
+      replyTa.focus();
+    }
+
+    function renderTxCardResult(msgEl, card, { messageId, originalText, translation, target }) {
+      const zh = isZh();
+      card.classList.remove('is-loading', 'is-error');
+      card.innerHTML = '';
+
+      const head = document.createElement('div');
+      head.className = 'nagi-tx-card-head';
+
+      const badge = document.createElement('span');
+      badge.className = 'nagi-tx-card-label';
+      badge.innerHTML = `${svg('translate', 'xs')}<span>${zh ? `译文 · ${txLangLabel(target)}` : `Translation · ${txLangLabel(target)}`}</span>`;
+
+      const ctrls = document.createElement('div');
+      ctrls.className = 'nagi-tx-card-actions';
+
+      const replyBtn = document.createElement('button');
+      replyBtn.type = 'button';
+      replyBtn.className = 'nagi-tx-chip-btn';
+      replyBtn.innerHTML = `${svg('pencil', 'xs')}<span>${zh ? '翻译回复' : 'Reply'}</span>`;
+      replyBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openTranslateReplyModal({ msgEl, messageId, originalText, translatedText: translation });
+      });
+
+      const langBtn = document.createElement('button');
+      langBtn.type = 'button';
+      langBtn.className = 'nagi-tx-chip-btn';
+      langBtn.innerHTML = `${svg('globe', 'xs')}<span>${zh ? '语言' : 'Lang'}</span>`;
+      langBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openTranslateLangModal({
+          onSaved: () => handleMessageTranslateClick(msgEl, true),
+        });
+      });
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'nagi-tx-icon-btn';
+      closeBtn.setAttribute('aria-label', zh ? '收起译文' : 'Hide translation');
+      closeBtn.innerHTML = svg('close', 'xs');
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        card.remove();
+      });
+
+      ctrls.append(replyBtn, langBtn, closeBtn);
+      head.append(badge, ctrls);
+
+      const body = document.createElement('div');
+      body.className = 'nagi-tx-card-body';
+      body.textContent = translation;
+
+      card.append(head, body);
+    }
+
+    async function handleMessageTranslateClick(msgEl, forceRefresh) {
+      const zh = isZh();
+      const host = getTxHostContainer(msgEl);
+      let card = host.querySelector(':scope > .nagi-tx-card');
+      if (card && !forceRefresh && !card.classList.contains('is-loading') && !card.classList.contains('is-error')) {
+        card.remove();
+        return;
+      }
+
+      const messageId = extractMessageId(msgEl);
+      const originalText = extractMessagePlainText(msgEl);
+      if (!messageId && !originalText) {
+        window.app?._showToast?.(zh ? '这条消息没有可翻译的文字' : 'No text to translate', 'info');
+        return;
+      }
+
+      const cacheKey = `${messageId || originalText.slice(0, 80)}|${txUserLang || ''}`;
+      if (!forceRefresh && txUserLang && txMessageCache.has(cacheKey)) {
+        const cached = txMessageCache.get(cacheKey);
+        if (!card) {
+          card = document.createElement('div');
+          card.className = 'nagi-tx-card';
+          insertTxCard(msgEl, card);
+        }
+        renderTxCardResult(msgEl, card, { messageId, originalText, ...cached });
+        return;
+      }
+
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'nagi-tx-card is-loading';
+        insertTxCard(msgEl, card);
+      } else {
+        card.className = 'nagi-tx-card is-loading';
+      }
+      card.innerHTML = `<div class="nagi-tx-card-head"><span class="nagi-tx-card-label">${svg('translate', 'xs')}<span>${zh ? '正在翻译（仅自己可见）…' : 'Translating (private)...'}</span></span></div>`;
+
+      try {
+        const data = await txFetch('/api/translate/message', {
+          body: { messageId: messageId || undefined, text: originalText || undefined },
+        });
+        if (data.needsOnboarding) {
+          card.remove();
+          openTranslateLangModal({
+            onboarding: true,
+            onSaved: () => handleMessageTranslateClick(msgEl, true),
+          });
+          return;
+        }
+        if (data.primary) {
+          txUserLang = data.primary;
+          txUserResolved = { primary: data.primary, secondary: data.secondary || 'English' };
+          txLangLoaded = true;
+        }
+        const result = { translation: data.translation || '', target: data.target || txUserLang || 'Chinese' };
+        txMessageCache.set(`${messageId || originalText.slice(0, 80)}|${txUserLang || ''}`, result);
+        renderTxCardResult(msgEl, card, { messageId, originalText, ...result });
+      } catch (err) {
+        card.className = 'nagi-tx-card is-error';
+        card.innerHTML = '';
+        const head = document.createElement('div');
+        head.className = 'nagi-tx-card-head';
+        const span = document.createElement('span');
+        span.className = 'nagi-tx-card-label';
+        span.textContent = err.message || (zh ? '翻译失败，请重试' : 'Translation failed');
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'nagi-tx-icon-btn';
+        closeBtn.innerHTML = svg('close', 'xs');
+        closeBtn.addEventListener('click', () => card.remove());
+        head.append(span, closeBtn);
+        card.appendChild(head);
+      }
+    }
+
+    // Composer Draft Translate Button + Docked Bar (#nagi-draft-tx-bar)
+    let draftTxBar = null;
+    let draftTxSelect = null;
+    let draftTxCustomInput = null;
+    let draftTxPreview = null;
+    let draftTxUndoBtn = null;
+    let draftTxApplyBtn = null;
+    let draftTxSendBtn = null;
+    let draftTxUndoSource = null;
+    let draftTxLastResult = '';
+    let draftTxSelectedTarget = '';
+
+    function ensureDraftTxBar() {
+      if (draftTxBar || !messageInputArea || !messageInputArea.parentNode) return draftTxBar;
+      const zh = isZh();
+      draftTxBar = document.createElement('div');
+      draftTxBar.id = 'nagi-draft-tx-bar';
+      draftTxBar.className = 'nagi-draft-tx-bar';
+      draftTxBar.hidden = true;
+
+      const top = document.createElement('div');
+      top.className = 'nagi-draft-tx-top';
+
+      const label = document.createElement('span');
+      label.className = 'nagi-draft-tx-title';
+      label.innerHTML = `${svg('translate', 'xs')}<span>${zh ? '草稿翻译' : 'Draft Translate'}</span>`;
+
+      draftTxSelect = document.createElement('select');
+      draftTxSelect.className = 'nagi-draft-tx-select';
+      const autoOpt = document.createElement('option');
+      autoOpt.value = '';
+      autoOpt.textContent = zh ? '默认目标语 (英/中)' : 'Default target';
+      draftTxSelect.appendChild(autoOpt);
+      TX_LANG_OPTIONS.forEach((o) => {
+        const opt = document.createElement('option');
+        opt.value = o.value;
+        opt.textContent = o.label;
+        draftTxSelect.appendChild(opt);
+      });
+      const customOpt = document.createElement('option');
+      customOpt.value = '__custom__';
+      customOpt.textContent = zh ? '自定义语言…' : 'Custom…';
+      draftTxSelect.appendChild(customOpt);
+
+      draftTxCustomInput = document.createElement('input');
+      draftTxCustomInput.type = 'text';
+      draftTxCustomInput.className = 'nagi-draft-tx-custom';
+      draftTxCustomInput.maxLength = 30;
+      draftTxCustomInput.placeholder = zh ? '输入语言' : 'Language';
+      draftTxCustomInput.hidden = true;
+
+      draftTxSelect.addEventListener('change', () => {
+        const isCustom = draftTxSelect.value === '__custom__';
+        draftTxCustomInput.hidden = !isCustom;
+        if (isCustom) {
+          draftTxCustomInput.focus();
+        } else {
+          draftTxSelectedTarget = draftTxSelect.value;
+          if ((messageInput?.value || '').trim()) runDraftTranslate();
+        }
+      });
+      draftTxCustomInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          runDraftTranslate();
+        }
+      });
+
+      const prefBtn = document.createElement('button');
+      prefBtn.type = 'button';
+      prefBtn.className = 'nagi-tx-chip-btn';
+      prefBtn.innerHTML = `${svg('globe', 'xs')}<span>${zh ? '偏好' : 'Prefs'}</span>`;
+      prefBtn.addEventListener('click', () => {
+        openTranslateLangModal({
+          onSaved: () => {
+            if (!draftTxBar.hidden && (messageInput?.value || '').trim()) runDraftTranslate();
+          },
+        });
+      });
+
+      const reBtn = document.createElement('button');
+      reBtn.type = 'button';
+      reBtn.className = 'nagi-tx-chip-btn';
+      reBtn.innerHTML = `${svg('refresh', 'xs')}<span>${zh ? '翻译' : 'Go'}</span>`;
+      reBtn.addEventListener('click', () => runDraftTranslate());
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'nagi-tx-icon-btn';
+      closeBtn.setAttribute('aria-label', zh ? '关闭草稿翻译' : 'Close draft translate');
+      closeBtn.innerHTML = svg('close', 'xs');
+      closeBtn.addEventListener('click', () => {
+        draftTxBar.hidden = true;
+        ensureComposerMascotOnTop();
+        syncMobileDockOffset();
+      });
+
+      top.append(label, draftTxSelect, draftTxCustomInput, reBtn, prefBtn, closeBtn);
+
+      draftTxPreview = document.createElement('div');
+      draftTxPreview.className = 'nagi-draft-tx-preview';
+      draftTxPreview.textContent = zh ? '在下方输入框输入内容后点击「翻译」即可预览译文。' : 'Type a message below and click Translate to preview.';
+
+      const foot = document.createElement('div');
+      foot.className = 'nagi-draft-tx-foot';
+
+      draftTxUndoBtn = document.createElement('button');
+      draftTxUndoBtn.type = 'button';
+      draftTxUndoBtn.className = 'nagi-tx-chip-btn';
+      draftTxUndoBtn.hidden = true;
+      draftTxUndoBtn.innerHTML = `${svg('undo', 'xs')}<span>${zh ? '撤销恢复原文' : 'Restore Original'}</span>`;
+      draftTxUndoBtn.addEventListener('click', () => {
+        if (draftTxUndoSource !== null && messageInput) {
+          messageInput.value = draftTxUndoSource;
+          messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+          scheduleComposerResize();
+          messageInput.focus();
+          draftTxUndoSource = null;
+          draftTxUndoBtn.hidden = true;
+        }
+      });
+
+      draftTxApplyBtn = document.createElement('button');
+      draftTxApplyBtn.type = 'button';
+      draftTxApplyBtn.className = 'nagi-tx-btn-secondary nagi-tx-btn-sm';
+      draftTxApplyBtn.disabled = true;
+      draftTxApplyBtn.textContent = zh ? '替换输入框' : 'Replace Input';
+      draftTxApplyBtn.addEventListener('click', () => {
+        if (!draftTxLastResult || !messageInput) return;
+        draftTxUndoSource = messageInput.value;
+        draftTxUndoBtn.hidden = false;
+        messageInput.value = draftTxLastResult;
+        messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+        scheduleComposerResize();
+        messageInput.focus();
+      });
+
+      draftTxSendBtn = document.createElement('button');
+      draftTxSendBtn.type = 'button';
+      draftTxSendBtn.className = 'nagi-tx-btn-primary nagi-tx-btn-sm';
+      draftTxSendBtn.disabled = true;
+      draftTxSendBtn.innerHTML = `${svg('send', 'xs')}<span>${zh ? '直接发送' : 'Send Translated'}</span>`;
+      draftTxSendBtn.addEventListener('click', () => {
+        if (!draftTxLastResult || !messageInput) return;
+        messageInput.value = draftTxLastResult;
+        messageInput.dispatchEvent(new Event('input', { bubbles: true }));
+        scheduleComposerResize();
+        draftTxBar.hidden = true;
+        draftTxUndoSource = null;
+        draftTxUndoBtn.hidden = true;
+        ensureComposerMascotOnTop();
+        syncMobileDockOffset();
+        const sendBtn = document.getElementById('send-btn');
+        if (sendBtn) sendBtn.click();
+      });
+
+      foot.append(draftTxUndoBtn, draftTxApplyBtn, draftTxSendBtn);
+      draftTxBar.append(top, draftTxPreview, foot);
+
+      const quoteBar = document.getElementById('nagi-quote-bar');
+      messageInputArea.parentNode.insertBefore(draftTxBar, quoteBar || messageInputArea);
+      ensureComposerMascotOnTop();
+      return draftTxBar;
+    }
+
+    async function runDraftTranslate() {
+      const zh = isZh();
+      ensureDraftTxBar();
+      if (!draftTxBar) return;
+      const src = (messageInput?.value || '').trim();
+      if (!src) {
+        draftTxLastResult = '';
+        draftTxApplyBtn.disabled = true;
+        draftTxSendBtn.disabled = true;
+        draftTxPreview.classList.remove('is-error');
+        draftTxPreview.textContent = zh ? '输入框目前是空的，请先输入要翻译的文字。' : 'Composer is empty — type a message first.';
+        return;
+      }
+      const target = draftTxSelect.value === '__custom__'
+        ? draftTxCustomInput.value.trim()
+        : draftTxSelect.value;
+      draftTxPreview.classList.remove('is-error');
+      draftTxPreview.textContent = zh ? '正在翻译草稿…' : 'Translating draft...';
+      draftTxApplyBtn.disabled = true;
+      draftTxSendBtn.disabled = true;
+
+      try {
+        const data = await txFetch('/api/translate/draft', {
+          body: { text: src, ...(target && { target }) },
+        });
+        if (data.needsOnboarding) {
+          draftTxPreview.textContent = zh ? '请先选择你的偏好语言…' : 'Please select your preferred language...';
+          openTranslateLangModal({
+            onboarding: true,
+            onSaved: () => runDraftTranslate(),
+          });
+          return;
+        }
+        if (data.primary) {
+          txUserLang = data.primary;
+          txUserResolved = { primary: data.primary, secondary: data.secondary || 'English' };
+          txLangLoaded = true;
+        }
+        draftTxLastResult = data.translation || '';
+        draftTxPreview.textContent = draftTxLastResult;
+        draftTxApplyBtn.disabled = !draftTxLastResult;
+        draftTxSendBtn.disabled = !draftTxLastResult;
+        if (data.target && draftTxSelect && !draftTxSelect.value) {
+          draftTxSelect.options[0].textContent = zh
+            ? `默认 → ${txLangLabel(data.target)}`
+            : `Default → ${txLangLabel(data.target)}`;
+        }
+        syncMobileDockOffset();
+      } catch (err) {
+        draftTxLastResult = '';
+        draftTxPreview.classList.add('is-error');
+        draftTxPreview.textContent = err.message || (zh ? '翻译失败，请稍后重试' : 'Translation failed');
+      }
+    }
+
+    function ensureComposerDraftTxButton() {
+      const box = messageInputArea?.querySelector('.input-actions-box');
+      if (!box) return;
+      const zh = isZh();
+      const tip = zh ? '翻译草稿' : 'Translate Draft';
+      let btn = document.getElementById('nagi-draft-tx-btn');
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.id = 'nagi-draft-tx-btn';
+        btn.type = 'button';
+        btn.className = 'nagi-draft-tx-btn';
+        btn.innerHTML = svg('translate', 'sm');
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          ensureDraftTxBar();
+          if (!draftTxBar) return;
+          const opening = draftTxBar.hidden;
+          draftTxBar.hidden = !opening;
+          ensureComposerMascotOnTop();
+          syncMobileDockOffset();
+          if (opening) {
+            ensureTxLangLoaded().then(({ resolved }) => {
+              if (resolved?.secondary && draftTxSelect && !draftTxSelect.value) {
+                draftTxSelect.options[0].textContent = isZh()
+                  ? `默认 → ${txLangLabel(resolved.secondary)}`
+                  : `Default → ${txLangLabel(resolved.secondary)}`;
+              }
+            });
+            runDraftTranslate();
+          }
+        });
+        const gifBtn = box.querySelector('#gif-btn');
+        if (gifBtn && gifBtn.parentNode === box) {
+          gifBtn.insertAdjacentElement('afterend', btn);
+        } else {
+          box.appendChild(btn);
+        }
+      }
+      btn.setAttribute('aria-label', tip);
+      btn.setAttribute('data-tooltip', tip);
+      btn.title = tip;
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (document.querySelector('.nagi-tx-modal-overlay')) {
+          closeTxModals();
+        } else if (draftTxBar && !draftTxBar.hidden) {
+          draftTxBar.hidden = true;
+          ensureComposerMascotOnTop();
+          syncMobileDockOffset();
+        }
+      }
+    });
+
     function syncAllApp() {
       syncMetaThemeColor();
       syncChromeIcons();
@@ -4548,6 +5413,7 @@
       syncVoiceDynamicIcons();
       syncOnlineCount();
       renderQuickStrip(false);
+      ensureComposerDraftTxButton();
       ensureComposerMascotOnTop();
       syncComposerMascotTheme();
       syncQuickStripVisibility();
@@ -4555,6 +5421,7 @@
       syncResponsiveLayout();
       syncComposerHeight();
       syncMobileDockOffset();
+      scheduleDecorateMessages();
     }
 
     syncAllApp();

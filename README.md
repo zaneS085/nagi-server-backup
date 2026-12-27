@@ -2,9 +2,9 @@
 
 Secret-free backup of the live production server code, custom Nagi Pond UI, Discord OIDC auth bridge, PWA assets, and reverse-proxy configuration running on `arm` (`source.zanes2006.top` / `chat.zanes2006.top`).
 
-- **Snapshot Date**: 2026-12-07
+- **Snapshot Date**: 2026-12-28
 - **Haven Base Image**: `ghcr.io/ancsemi/haven@sha256:2eee43f460e3ebdb9de310e49c102b87505ed7cc57f25e86d3d9ffdc74fef47e` (v4.31.1)
-- **Active Frontend Release**: `a23da877f5d1896ff9ec`
+- **Active Frontend Release**: `6b46991635fa602469f6`
 - **Live Domains**: `https://source.zanes2006.top`, `https://chat.zanes2006.top`
 
 ## Directory Layout
@@ -23,6 +23,7 @@ These files are **never** stored in Git and must be recreated or restored from e
 - `/opt/haven-discord-auth/oidc.env` (OIDC client secret & Discord OAuth secrets)
 - `/opt/haven-discord-auth/issuer-runtime/` (OIDC RSA signing key)
 - `/opt/haven/registration-token`
+- `/opt/haven/translate.env` (Cloudflare Worker URL & `HAVEN_TRANSLATE_SECRET` shared bearer token)
 - `/etc/caddy/haven-discord-edge-matcher.caddy` (edge proxy shared-secret header matcher)
 - Docker volume `haven_data` (`/data/haven.db`, user uploads, stickers) — backed up daily via `haven-offsite-backup.timer`
 - Compiled frontend bundles (`/var/www/haven-assets/assets/` & `frontend-assets/assets/`) — regenerated deterministically by `build-frontend.py`

@@ -6,6 +6,7 @@ services:
       - "127.0.0.1:17300:3000"
     env_file:
       - /opt/haven-discord-auth/oidc.env
+      - /opt/haven/translate.env
     environment:
       HAVEN_REQUIRE_DISCORD_MEMBERSHIP: "true"
       HAVEN_DISCORD_EXEMPT_USER_IDS: "3"
@@ -48,6 +49,7 @@ services:
       - /opt/haven/releases/sync-perf-c0085b020074a9fb2e2b/src/socketHandlers/messages.js:/app/src/socketHandlers/messages.js:ro
       - /opt/haven/releases/production-repair-075d30f23b8d0afe6395/server.js:/app/server.js:ro
       - ./discord-avatar.js:/app/src/discord-avatar.js:ro
+      - ./haven-translate.js:/app/src/haven-translate.js:ro
       - ./login-index.html:/app/public/index.html:ro
       - /opt/haven/releases/sso-password-settings-a0c4aa760054828bd85d/public/js/auth.js:/app/public/js/auth.js:ro
       - /opt/haven/releases/sso-password-settings-a0c4aa760054828bd85d/public/app.html:/app/public/app.html:ro
