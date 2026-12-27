@@ -2,6 +2,15 @@
 
 const bcrypt = require('bcryptjs');
 const { utcStamp, editChannelCode, isString, isInt, sanitizeText, parseBorderTransform, toReplyContext, stripRoleMentions, releasableUploads } = require('./helpers');
+function stripBotPrefix(name) {
+  return typeof name === 'string' ? name.replace(/^\[BOT\]\s+/i, '') : name;
+}
+function cleanReplyContext(ctx) {
+  if (ctx && !ctx.user_id && typeof ctx.username === 'string') {
+    ctx.username = stripBotPrefix(ctx.username);
+  }
+  return ctx;
+}
 const { getActiveTokenizer, minQueryChars, buildMatchQuery } = require('../searchIndex');
 const selfDestruct = require('../selfDestruct');
 const { isUsableEmoji } = require('../builtinEmojis');
@@ -359,7 +368,7 @@ module.exports = function register(socket, ctx) {
       const ph = replyIds.map(() => '?').join(',');
       db.prepare(`${REPLY_CONTEXT_SELECT}
         WHERE m.id IN (${ph}) AND m.channel_id = ?
-      `).all(...replyIds, channel.id).forEach(r => replyMap.set(r.id, toReplyContext(r)));
+      `).all(...replyIds, channel.id).forEach(r => replyMap.set(r.id, cleanReplyContext(toReplyContext(r))));
     }
 
     const reactionMap = new Map();
@@ -719,7 +728,7 @@ module.exports = function register(socket, ctx) {
       total = db.prepare(`SELECT count(*) AS n FROM ${fromSql} WHERE ${whereSql}`).get(...params).n;
       results = db.prepare(`
         SELECT m.id, m.content, m.created_at,
-               COALESCE(u.display_name, u.username, '[Deleted User]') AS username, u.id AS user_id,
+               COALESCE(m.persona_username, m.webhook_username, u.display_name, u.username, '[Deleted User]') AS username, u.id AS user_id,
                c.name AS channel_name, c.code AS channel_code
         FROM ${fromSql}
         WHERE ${whereSql}
@@ -1652,9 +1661,9 @@ module.exports = function register(socket, ctx) {
       }
 
       if (replyTo) {
-        message.replyContext = toReplyContext(db.prepare(`${REPLY_CONTEXT_SELECT}
+        message.replyContext = cleanReplyContext(toReplyContext(db.prepare(`${REPLY_CONTEXT_SELECT}
           WHERE m.id = ? AND m.channel_id = ?
-        `).get(replyTo, channel.id));
+        `).get(replyTo, channel.id)));
       }
 
       io.to(`channel:${code}`).emit('new-message', { channelCode: code, message });
@@ -3022,6 +3031,11 @@ module.exports = function register(socket, ctx) {
     const threadBots = botIds(db, messages.map(m => m.user_id));
     const enriched = messages.map(m => {
       const obj = formatThreadMessage(m, replyMap.get(m.reply_to), reactionMap.get(m.id));
+      if (obj.is_webhook) {
+        obj.from_discord = !!m.discord_message_id;
+        obj.username = stripBotPrefix(obj.username);
+      }
+      cleanReplyContext(obj.replyContext);
       if (threadBotParts.has(m.id)) Object.assign(obj, threadBotParts.get(m.id));
       if (threadBots.has(m.user_id)) obj.bot = true;
       const atags = threadTagMap.get(m.id);
@@ -3029,6 +3043,11 @@ module.exports = function register(socket, ctx) {
       if (blogParts) obj.post_part = blogParts.has(m.id);
       return obj;
     });
+
+    const parentMeta = formatThreadParent(parent);
+    if (parent.is_webhook && !parent.imported_from) {
+      parentMeta.parentUsername = stripBotPrefix(parentMeta.parentUsername);
+    }
 
     socket.emit('thread-messages', {
       parentId,
@@ -3040,7 +3059,7 @@ module.exports = function register(socket, ctx) {
       pieceVotes: blogParts ? pieceVotesFor(db, socket.user.id, [parentId, ...blogParts]) : undefined,
       // A closed forum topic: only moderators and admins may still reply.
       closed: !!(parent.is_forum && parent.closed),
-      ...formatThreadParent(parent),
+      ...parentMeta,
       messages: enriched
     });
   });
@@ -3167,7 +3186,7 @@ module.exports = function register(socket, ctx) {
         if (parts.components?.length) message.components = parts.components;
       }
 
-      if (replyTo) message.replyContext = toReplyContext(threadReplyContexts(db, [replyTo])[0]);
+      if (replyTo) message.replyContext = cleanReplyContext(toReplyContext(threadReplyContexts(db, [replyTo])[0]));
       // Blog mode (#5742): the server, not the sender, says whether this is
       // part of the post or a comment.
       const blogMode = forumBlog.blogOn(db, channel.id);

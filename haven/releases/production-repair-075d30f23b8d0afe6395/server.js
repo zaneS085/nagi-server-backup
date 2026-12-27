@@ -138,6 +138,12 @@ webpush.setVapidDetails(vapidEmail, process.env.VAPID_PUBLIC_KEY, process.env.VA
 const { initDatabaseAsync } = require('./src/database');
 const { router: authRoutes, authLimiter, verifyToken } = require('./src/auth');
 const { setupSocketHandlers, sanitizeText, sanitizeSoundName, sanitizeBorderTransform, toReplyContext } = require('./src/socketHandlers');
+function cleanReplyContext(ctx) {
+  if (ctx && !ctx.user_id && typeof ctx.username === 'string') {
+    ctx.username = ctx.username.replace(/^\[BOT\]\s+/i, '');
+  }
+  return ctx;
+}
 const { initFerry, stopFerry } = require('./src/ferry');
 const { threadExtras: forumBlogThreadExtras } = require('./src/forumBlog');
 const { canAccessVoiceChannel, getAccessibleVoiceChannels } = require('./src/botVoice');
@@ -1851,10 +1857,10 @@ app.post('/api/webhooks/:token', webhookLimiter, webhookBody, async (req, res) =
         WHERE m.id = ?
       `).get(replyTo);
       if (r) {
-        replyContext = toReplyContext({
+        replyContext = cleanReplyContext(toReplyContext({
           ...r,
           content: (r.content || '').slice(0, 200),
-        });
+        }));
       }
     } catch { /* the inline reply preview is cosmetic; the message still posts without it */ }
   }
@@ -3307,7 +3313,7 @@ initFerry({
       const result = db.prepare(
         'INSERT INTO messages (channel_id, user_id, content, is_webhook, webhook_username, webhook_avatar, title, tags, discord_message_id, reply_to, poll_data, silent) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)'
       ).run(channelId, null, content, username, avatarUrl || null, title || null, tagList ? JSON.stringify(tagList) : null, discordId, replyRow ? replyRow.id : null, poll ? JSON.stringify(poll) : null, silent ? 1 : 0);
-      const replyContext = replyRow ? toReplyContext(replyRow) : null;
+      const replyContext = replyRow ? cleanReplyContext(toReplyContext(replyRow)) : null;
 
       io.to(`channel:${channelCode}`).emit('new-message', {
         channelCode,
