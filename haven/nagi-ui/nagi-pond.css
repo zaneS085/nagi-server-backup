@@ -7786,6 +7786,11 @@ html[data-theme="nagi-night"] .nagi-tx-modal-err {
   }
 }
 
+/* ── Hide upstream Haven update banner (heavily customized deployment; updates applied manually) ── */
+#update-banner {
+  display: none !important;
+}
+
 /* ── Chat Scroll Stability (prevent browser anchoring & smooth-scroll interference during history pagination) ── */
 #messages {
   overflow-anchor: none !important;

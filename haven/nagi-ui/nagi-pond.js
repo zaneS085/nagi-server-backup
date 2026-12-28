@@ -4235,6 +4235,7 @@
     let hookedStatusPicker = false;
     let hookedOnlineProfiles = false;
     let hookedScrollGuard = false;
+    let hookedUpdateCheck = false;
     const onlineProfileSig = new Map();
 
     // 8d-2. Mobile & iOS WebKit Smooth History Scroll Guard
@@ -4836,6 +4837,16 @@
       if (!hookedScrollGuard && app._feedAnchor && typeof app._prependMessages === 'function' && typeof app._appendMessages === 'function') {
         hookedScrollGuard = installSmoothScrollGuard(app);
       }
+      if (!hookedUpdateCheck && typeof app._checkForUpdates === 'function') {
+        hookedUpdateCheck = true;
+        app._pendingUpdate = null;
+        app._checkForUpdates = async () => {};
+        app._applyUpdateBanner = () => {
+          const b = document.getElementById('update-banner');
+          if (b) b.style.display = 'none';
+        };
+        app._applyUpdateBanner();
+      }
       if (!lastChannelDone && app._channelsListGotResponse) {
         setTimeout(() => maybeRestoreLastChannel(app), 0);
       }
@@ -4847,7 +4858,7 @@
       return hookedStickers && gotStickers && hookedDrafts && hookedQuotes && hookedThreadQuotes
         && hookedSwitch && hookedChannels && hookedMigrate && hookedGifPicker && hookedEmojiPicker
         && hookedReactionPicker && hookedFullReaction && hookedStatusPicker && hookedOnlineProfiles
-        && hookedScrollGuard && lastChannelDone;
+        && hookedScrollGuard && hookedUpdateCheck && lastChannelDone;
     }
 
     let polls = 0;
