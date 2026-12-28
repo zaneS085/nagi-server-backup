@@ -1191,6 +1191,12 @@
       statusBarCloseBtn.setAttribute('aria-label', label);
     }
 
+    // 1b-2. Remove upstream Haven desktop/Android app-install promos & first-login recovery-code popups
+    ['desktop-app-banner', 'android-beta-banner', 'desktop-promo-modal', 'android-beta-modal'].forEach((id) => {
+      document.getElementById(id)?.remove();
+    });
+    document.querySelectorAll('.recovery-notice-overlay').forEach((el) => el.remove());
+
     // 1c. Mobile Safari & cross-browser visualViewport app-shell controller
     // Keeps #app, drawers, and modals pinned strictly inside the visible viewport
     // (above iOS Safari's keyboard + AutoFill accessory bar) and prevents stuck
@@ -4846,6 +4852,19 @@
           if (b) b.style.display = 'none';
         };
         app._applyUpdateBanner();
+        // Silence desktop/Android app-install promos & first-login recovery-code notice
+        app._welcomePopupsStarted = true;
+        app._initWelcomePopups = () => {};
+        app._runWelcomePromoQueue = () => {};
+        app._initDesktopAppBanner = () => {};
+        app._initAndroidBetaBanner = () => {};
+        app._syncAndroidBanner = () => {};
+        app._recoveryNoticeShown = true;
+        app._showRecoveryNotice = () => {};
+        ['desktop-app-banner', 'android-beta-banner', 'desktop-promo-modal', 'android-beta-modal'].forEach((id) => {
+          document.getElementById(id)?.remove();
+        });
+        document.querySelectorAll('.recovery-notice-overlay').forEach((el) => el.remove());
       }
       if (!lastChannelDone && app._channelsListGotResponse) {
         setTimeout(() => maybeRestoreLastChannel(app), 0);

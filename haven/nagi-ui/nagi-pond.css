@@ -7786,8 +7786,13 @@ html[data-theme="nagi-night"] .nagi-tx-modal-err {
   }
 }
 
-/* ── Hide upstream Haven update banner (heavily customized deployment; updates applied manually) ── */
-#update-banner {
+/* ── Hide upstream Haven update banner, app-install promos, and first-login recovery-code modal ── */
+#update-banner,
+#desktop-app-banner,
+#android-beta-banner,
+#desktop-promo-modal,
+#android-beta-modal,
+.recovery-notice-overlay {
   display: none !important;
 }
 
