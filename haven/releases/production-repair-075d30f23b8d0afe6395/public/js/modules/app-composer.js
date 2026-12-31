@@ -26,6 +26,9 @@ _bindComposer() {
   }
 
   msgInput.addEventListener('keydown', (e) => {
+    // Let the IME handle candidate confirmation, including the final key
+    // event some keyboards deliver with isComposing already cleared.
+    if (e.isComposing || e.keyCode === 229) return;
     // If emoji dropdown is visible, hijack arrow keys, enter, tab, escape
     const emojiDd = document.getElementById('emoji-dropdown');
     if (emojiDd && emojiDd.style.display !== 'none') {
@@ -149,10 +152,28 @@ _bindComposer() {
     }
   });
 
-  msgInput.addEventListener('input', () => {
-    const maxH = window.innerWidth <= 480 ? 90 : 120;
-    msgInput.style.height = 'auto';
-    msgInput.style.height = Math.min(msgInput.scrollHeight, maxH) + 'px';
+  let compositionFrame;
+  const checkTriggers = () => {
+    this._checkMentionTrigger();
+    this._checkChannelTrigger();
+    this._checkEmojiTrigger();
+    this._checkSlashTrigger();
+    this._checkPersonaTrigger();
+    this._checkFerryTrigger();
+  };
+  msgInput.addEventListener('compositionend', () => {
+    // Some IMEs finish without an ordinary input event. Coalesce the two.
+    cancelAnimationFrame(compositionFrame);
+    compositionFrame = requestAnimationFrame(() => {
+      if (document.activeElement === msgInput) checkTriggers();
+    });
+  });
+  msgInput.addEventListener('input', e => {
+    if (!msgInput.hasAttribute('data-pond-autosize') || !document.documentElement.hasAttribute('data-pond-mobile')) {
+      const maxH = window.innerWidth <= 480 ? 90 : 120;
+      msgInput.style.height = 'auto';
+      msgInput.style.height = Math.min(msgInput.scrollHeight, maxH) + 'px';
+    }
 
     const now = Date.now();
     if (now - this.lastTypingEmit > 2000 && this.currentChannel) {
@@ -160,18 +181,8 @@ _bindComposer() {
       this.lastTypingEmit = now;
     }
 
-    // Check for @mention trigger
-    this._checkMentionTrigger();
-    // Check for #channel trigger
-    this._checkChannelTrigger();
-    // Check for :emoji autocomplete trigger
-    this._checkEmojiTrigger();
-    // Check for /command trigger
-    this._checkSlashTrigger();
-    // Check for >>persona trigger (#86, #5349)
-    this._checkPersonaTrigger();
-    // Check for =>Discord ferry target trigger
-    this._checkFerryTrigger();
+    cancelAnimationFrame(compositionFrame);
+    if (!e.isComposing) checkTriggers();
   });
 
   // insert a markdown link when a link is pasted over selected text

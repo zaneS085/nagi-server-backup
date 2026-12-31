@@ -1342,19 +1342,19 @@
 
       if (kbOpen && (!vvWasKbOpen || heightChanged) && activeEl && (activeEl.id === 'message-input' || activeEl.closest?.('#message-input-area'))) {
         const msgList = document.getElementById('messages');
-        if (msgList) {
-          const nearBottom = (msgList.scrollHeight - msgList.scrollTop - msgList.clientHeight) < 260;
-          if (!vvWasKbOpen || nearBottom) {
-            requestAnimationFrame(() => {
+        if (msgList && window.app?._coupledToBottom) {
+          requestAnimationFrame(() => {
+            if (window.app?._coupledToBottom && window.app._noMoreFuture !== false && !msgList.classList.contains('forum-view')) {
               msgList.scrollTop = msgList.scrollHeight;
-            });
-          }
+            }
+          });
         }
       }
 
       if ((kbOpen || (opts && opts.resetScrollIfIdle && !inputFocused)) && (window.scrollY > 0 || document.documentElement.scrollTop > 0)) {
         try { window.scrollTo(0, 0); } catch { /* ignore */ }
       }
+      if (vvWasKbOpen !== kbOpen) requestAnimationFrame(syncWinterSnow);
       vvWasKbOpen = kbOpen;
     }
 
@@ -2180,7 +2180,7 @@
 
     function snowTick(ts) {
       snowRafId = 0;
-      if (!winterSnowEnabled || !isNagiTheme() || document.hidden || prefersReducedMotion()) {
+      if (!winterSnowEnabled || !isNagiTheme() || document.hidden || document.body.classList.contains('nagi-kb-open') || prefersReducedMotion()) {
         stopSnowLoop(true);
         return;
       }
@@ -2254,7 +2254,7 @@
       ensureWinterSnowDom();
       resizeSnowCanvas();
       applySnowPile(prefersReducedMotion() ? 0.85 : snowPile);
-      if (!document.hidden && !prefersReducedMotion()) {
+      if (!document.hidden && !prefersReducedMotion() && !document.body.classList.contains('nagi-kb-open')) {
         if (!snowRafId) {
           snowLastFrame = 0;
           snowRafId = requestAnimationFrame(snowTick);
@@ -2681,8 +2681,11 @@
 
     function triggerMascotTyping() {
       if (!composerMascot || !isNagiTheme()) return;
-      resetMascotSleepTimer();
-      composerMascot.classList.add('is-typing');
+      if (document.body.classList.contains('nagi-kb-open')) return;
+      if (!mascotTypingTimer) {
+        resetMascotSleepTimer();
+        composerMascot.classList.add('is-typing');
+      }
       if (mascotTypingTimer) clearTimeout(mascotTypingTimer);
       mascotTypingTimer = setTimeout(() => {
         mascotTypingTimer = null;
@@ -3347,10 +3350,7 @@
       }
 
       const sig = `${activePackKey}|${isZh() ? 'zh' : 'en'}|${stickers.length}|${stickers[0]?.name || ''}|${stickers[stickers.length - 1]?.name || ''}`;
-      if (!force && sig === lastStickerSig) {
-        syncQuickStripVisibility();
-        return;
-      }
+      if (!force && sig === lastStickerSig) return;
       lastStickerSig = sig;
 
       // Render pack switcher pills
@@ -3628,11 +3628,14 @@
           chip.className = 'nagi-quote-media';
           const thumb = document.createElement('img');
           thumb.className = 'nagi-quote-thumb';
-          thumb.src = detectedMedia.url;
+          thumb.src = app?._pondPreviewUrl?.(detectedMedia.url, 160) || detectedMedia.url;
           thumb.alt = '';
           thumb.loading = 'lazy';
           thumb.decoding = 'async';
-          thumb.addEventListener('error', () => { thumb.style.display = 'none'; });
+          thumb.addEventListener('error', () => {
+            if (thumb.getAttribute('src') !== detectedMedia.url) thumb.src = detectedMedia.url;
+            else thumb.style.display = 'none';
+          });
           const label = document.createElement('span');
           label.className = 'nagi-quote-media-label';
           label.textContent = detectedMedia.isSticker
@@ -3771,7 +3774,7 @@
       }
       if (messageInputArea && messageInputArea.offsetParent !== null) {
         const compactAttr = document.documentElement.hasAttribute('data-compact-composer');
-        if (compactAttr) {
+        if (compactAttr || (vw <= 768 && isNagiTheme())) {
           messageInputArea.classList.remove('nagi-composer-stacked');
           lastStacked = false;
         } else if (vw <= 768) {
@@ -3816,7 +3819,10 @@
     }
 
     // 7. Keep #message-input height & scrollTop accurate when drafts restore while hidden
+    const nativeSize = window.CSS?.supports?.('field-sizing', 'content');
+    const autoSized = () => nativeSize && document.documentElement.hasAttribute('data-pond-mobile');
     function syncComposerHeight() {
+      if (autoSized()) return;
       const input = messageInput || document.getElementById('message-input');
       if (!input) return;
       if (input.offsetParent === null || input.clientWidth === 0) return;
@@ -3841,21 +3847,19 @@
       }
     }
 
-    let resizeTimer = null;
+    let resizeFrame = 0;
     function scheduleComposerResize() {
-      syncComposerHeight();
-      requestAnimationFrame(() => {
+      if (resizeFrame || autoSized()) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
         syncComposerHeight();
-        requestAnimationFrame(syncComposerHeight);
       });
-      if (resizeTimer) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        resizeTimer = null;
-        syncComposerHeight();
-      }, 80);
     }
 
     if (messageInput) {
+      // One owner for mobile sizing. Older engines get one queued measure
+      // per frame. Native sizing also follows programmatic draft restores.
+      messageInput.dataset.pondAutosize = nativeSize ? 'native' : 'measured';
       messageInput.addEventListener('focus', () => {
         composerMascot?.classList.add('is-focused');
         resetMascotSleepTimer();
@@ -3865,12 +3869,13 @@
         resetMascotSleepTimer();
       });
       messageInput.addEventListener('input', () => {
-        requestAnimationFrame(syncComposerHeight);
+        scheduleComposerResize();
         triggerMascotTyping();
       });
       messageInput.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && !e.shiftKey) {
-          setTimeout(syncComposerHeight, 0);
+          scheduleComposerResize();
         } else if (e.key === 'Escape') {
           const openDd = ['#emoji-dropdown', '#slash-dropdown', '#mention-dropdown', '#channel-dropdown', '#persona-dropdown', '#ferry-dropdown']
             .some(sel => {
@@ -4536,9 +4541,126 @@
       return true;
     }
 
+    // Both controls are siblings of the scroller. They never add a row,
+    // change the feed height or write scrollTop during history pagination.
+    let readingControls;
+    function installReadingControls(app) {
+      const sc = document.getElementById('messages');
+      const jump = document.getElementById('jump-to-bottom');
+      if (!sc || !jump || !messageArea || !app.socket) return;
+      const pill = document.createElement('div');
+      pill.className = 'pond-date';
+      pill.setAttribute('aria-hidden', 'true');
+      jump.before(pill);
+      const label = document.createElement('span');
+      label.className = 'pond-jump-label';
+      jump.append(label);
+      const unseen = new Set();
+      let frame = 0, fade, lastTime, lastLang, lastDay;
+      const fit = () => {
+        const area = messageArea.getBoundingClientRect();
+        const list = sc.getBoundingClientRect();
+        if (!list.height) return;
+        jump.style.setProperty('--pond-jump-offset', Math.max(8, area.bottom - list.bottom + 10) + 'px');
+        pill.style.top = Math.max(8, list.top - area.top + 8) + 'px';
+      };
+      if (typeof ResizeObserver === 'function') {
+        const observer = new ResizeObserver(fit);
+        observer.observe(sc);
+        observer.observe(messageArea);
+      }
+      window.addEventListener('resize', fit, { passive: true });
+      fit();
+      const live = () => app._noMoreFuture !== false && app._coupledToBottom;
+      const inChat = () => app.currentChannel && isNagiTheme() && !sc.classList.contains('forum-view');
+      const paint = () => {
+        const n = unseen.size;
+        const text = n ? (isZh() ? n + ' 条新消息' : n + (n === 1 ? ' new message' : ' new messages'))
+          : (isZh() ? '回到底部' : 'Jump to latest');
+        if (label.textContent !== text) {
+          label.textContent = text;
+          jump.setAttribute('aria-label', text);
+        }
+        jump.toggleAttribute('data-pond-new', n > 0 && !!inChat());
+        jump.toggleAttribute('data-pond-history', app._noMoreFuture === false && !!inChat());
+      };
+      const reset = () => {
+        unseen.clear();
+        pill.classList.remove('show');
+        lastTime = null;
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        clearTimeout(fade);
+        paint();
+      };
+      const dateAtTop = () => {
+        // Binary search only direct message rows, ignoring dividers and quoted IDs.
+        const rows = sc.querySelectorAll(':scope > [data-time]');
+        const edge = sc.getBoundingClientRect().top + 2;
+        let lo = 0, hi = rows.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (rows[mid].getBoundingClientRect().bottom <= edge) lo = mid + 1;
+          else hi = mid;
+        }
+        const time = rows[lo]?.dataset.time;
+        if (!time) return;
+        const date = new Date(time), now = new Date();
+        if (Number.isNaN(date.getTime())) return;
+        const lang = isZh() ? 'zh-CN' : 'en';
+        if (time !== lastTime || lastLang !== lang || now.getDate() !== lastDay) {
+          const day = d => app._fmtDate(d, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA');
+          const yesterday = new Date(now);
+          yesterday.setDate(yesterday.getDate() - 1);
+          const key = day(date);
+          pill.textContent = key === day(now) ? (isZh() ? '今天' : 'Today')
+            : key === day(yesterday) ? (isZh() ? '昨天' : 'Yesterday')
+            : app._fmtDate(date, { month: 'short', day: 'numeric', year: 'numeric' }, lang);
+          lastTime = time;
+          lastLang = lang;
+          lastDay = now.getDate();
+        }
+        pill.classList.add('show');
+        clearTimeout(fade);
+        fade = setTimeout(() => pill.classList.remove('show'), 1050);
+      };
+      sc.addEventListener('scroll', () => {
+        if (frame || !inChat()) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (!inChat() || app._suppressCoupleCheck) return;
+          if (live()) {
+            unseen.clear();
+            pill.classList.remove('show');
+          } else dateAtTop();
+          paint();
+        });
+      }, { passive: true });
+      // Count arrivals while away, including when newer rows were trimmed.
+      // This is local display state only. Don't mark messages read or emit.
+      app.socket.on('new-message', data => {
+        if (data.channelCode !== app.currentChannel || !inChat() || !data.message?.id) return;
+        if (data.message.user_id === app.user?.id || live()) return;
+        unseen.add(data.message.id);
+        paint();
+      });
+      app.socket.on('message-deleted', data => {
+        if (data.channelCode === app.currentChannel && unseen.delete(data.messageId)) paint();
+      });
+      const latest = app._jumpToLatest.bind(app);
+      app._jumpToLatest = function () {
+        const result = latest();
+        if (live()) reset();
+        return result;
+      };
+      reset();
+      return { reset };
+    }
+
     function tryHookApp() {
       const app = window.app;
       if (!app) return false;
+      if (!readingControls && app.socket && app._jumpToLatest) readingControls = installReadingControls(app);
       loadSavedMainQuotes(app);
       if (!hookedGifPicker && typeof app._toggleGifPicker === 'function') {
         hookedGifPicker = true;
@@ -4583,10 +4705,10 @@
           return origReactionPicker(...args);
         };
       }
-      if (!hookedFullReaction && typeof app._openFullReactionPicker === 'function') {
+      if (!hookedFullReaction && typeof app._showFullReactionPicker === 'function') {
         hookedFullReaction = true;
-        const origFullReaction = app._openFullReactionPicker.bind(app);
-        app._openFullReactionPicker = function (...args) {
+        const origFullReaction = app._showFullReactionPicker.bind(app);
+        app._showFullReactionPicker = function (...args) {
           if (isTouchMobileViewport()) dismissMobileKeyboard();
           syncMobileDockOffset();
           const out = origFullReaction(...args);
@@ -4764,6 +4886,7 @@
         hookedSwitch = true;
         const origSwitch = app.switchChannel.bind(app);
         app.switchChannel = function (code, ...rest) {
+          const previous = app.currentChannel;
           if (typeof code === 'string' && code) {
             saveLastChannel(app, code);
             endRestoreGuard();
@@ -4790,6 +4913,10 @@
             msgsContainer._nagiFadeTimer = setTimeout(clearFade, 280);
           };
           const out = origSwitch(code, ...rest);
+          if (app.currentChannel !== previous) {
+            readingControls?.reset();
+            app._closeComposerMenu?.();
+          }
           syncMainQuoteBarVisibility();
           ensureComposerMascotOnTop();
           scheduleResponsiveLayout();
@@ -4871,7 +4998,7 @@
       }
 
       const gotStickers = Array.isArray(app.stickers) && app.stickers.length > 0;
-      if (gotStickers) {
+      if (gotStickers && !lastStickerSig) {
         renderQuickStrip(false);
       }
       return hookedStickers && gotStickers && hookedDrafts && hookedQuotes && hookedThreadQuotes
@@ -5776,6 +5903,7 @@
         }
       }
       btn.setAttribute('aria-label', tip);
+      btn.dataset.pondLabel = zh ? '翻译' : 'Translate';
       btn.setAttribute('data-tooltip', tip);
       btn.title = tip;
     }

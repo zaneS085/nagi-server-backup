@@ -527,7 +527,7 @@ class HavenApp {
     // CSP-safe image error handling (no inline onerror attributes)
     // For avatar images, hide the broken img and show the letter-initial fallback
     const avatarErrorHandler = (e) => {
-      if (e.target.tagName === 'IMG') {
+      if (e.target.tagName === 'IMG' && !e.target.dataset.pondPreview) {
         e.target.style.display = 'none';
         const fallback = e.target.nextElementSibling;
         if (fallback && (fallback.classList.contains('message-avatar') || fallback.classList.contains('user-item-avatar'))) {

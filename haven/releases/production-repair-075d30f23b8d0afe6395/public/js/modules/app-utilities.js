@@ -1295,7 +1295,9 @@ _setupMediaTokenRetry() {
     const el = e.target;
     if (!el || el.tagName !== 'IMG') return;
     const src = el.getAttribute('src') || '';
-    if (!src.startsWith('/api/media-proxy?')) return;
+    // The preview loader retries both the display URL and the original as
+    // one attempt. Don't race it or consume a second lazy loading slot.
+    if (!src.startsWith('/api/media-proxy?') || el.dataset.pondPreview) return;
     if (el.dataset.mpRetried) return;       // one retry per image, never a loop
     el.dataset.mpRetried = '1';
     const stale = this._mediaToken;
@@ -1376,7 +1378,10 @@ _flushPendingMedia() {
     const p = this._proxyMediaUrl(raw);
     if (p === null) return;            // still not ready
     el.removeAttribute('data-mp-src');
-    el.setAttribute('src', p);
+    if (p && this._lazyMedia && el.matches('img.chat-image')) {
+      el.dataset.lazySrc = p;
+      this._lazyAdopt(el);
+    } else el.setAttribute('src', p);
   });
   if (!this._mediaToken) return;
   document.querySelectorAll('img[data-emote-src]').forEach(el => {

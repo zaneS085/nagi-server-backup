@@ -8045,3 +8045,719 @@ body.nagi-forum-view #nagi-quick-strip {
     font-size: 0.75rem !important;
   }
 }
+
+/* Pond media. Only the lazy queue owns the image dimensions. A single
+   passing glint avoids running animations on a whole screenful of photos. */
+img.chat-image[data-pond-preview]:is([data-lazy="loading"],[data-lazy="pending"]) {
+  background-color: var(--pond-well-alt, var(--bg-tertiary));
+}
+img.chat-image[data-pond-preview][data-lazy="loading"] {
+  background-image: linear-gradient(110deg, transparent 38%, var(--pond-hover-wash, #ffffff17) 50%, transparent 62%);
+  background-size: 260% 100%;
+  animation: pond-glint 1.15s ease-out 1;
+}
+@keyframes pond-glint { from { background-position: 100% 0; } to { background-position: 0 0; } }
+img.chat-image[data-pond-preview][data-lazy="loaded"] { animation: pond-fade-in .2s ease-out; }
+@keyframes pond-fade-in { from { opacity: .48; } to { opacity: 1; } }
+img.chat-image[data-pond-preview][data-lazy="error"] {
+  background: var(--pond-well, var(--bg-tertiary));
+  border: 1px dashed var(--pond-border, var(--border));
+  color: var(--text-secondary);
+  font-size: .8125rem;
+  line-height: 3.625rem;
+  text-align: center;
+  cursor: pointer;
+}
+.pond-lightbox-preview {
+  position: absolute;
+  max-width: 92vw;
+  max-height: 92vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  pointer-events: none;
+  border-radius: .375rem;
+}
+#lightbox-img.pond-full-loading { opacity: 0; }
+.pond-full-retry {
+  position: absolute;
+  bottom: 18%;
+  padding: .65rem 1rem;
+  border: 1px solid #ffffff44;
+  border-radius: 2rem;
+  background: #101914cc;
+  color: white;
+  cursor: pointer;
+}
+
+/* Reading controls float outside #messages, keeping the scroll anchor intact. */
+.pond-date, .pond-jump-label { display: none; }
+html:is([data-theme="nagi-moss"],[data-theme="nagi-cocoa"],[data-theme="nagi-mint"],[data-theme="nagi-night"]) :is(#jump-to-bottom,.pond-date) {
+  position: absolute;
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  width: max-content;
+  max-width: 85%;
+  height: auto;
+  padding: .5rem .85rem;
+  border: 1px solid var(--pond-border);
+  border-radius: 999px;
+  background: var(--pond-sheet);
+  background: color-mix(in srgb, var(--pond-sheet) 90%, transparent);
+  color: var(--pond-accent-ink);
+  box-shadow: var(--pond-shadow-float);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+html[data-theme^="nagi-"] #jump-to-bottom {
+  right: 5.75rem;
+  bottom: var(--pond-jump-offset, 8rem);
+  min-height: 2.375rem;
+  visibility: hidden;
+}
+html[data-theme^="nagi-"] #jump-to-bottom:is(.visible,[data-pond-new],[data-pond-history]) {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+}
+html[data-theme^="nagi-"] #jump-to-bottom[data-pond-new],
+html[data-theme^="nagi-"] #jump-to-bottom:hover { background: var(--pond-accent-soft); color: var(--pond-accent-ink); }
+html[data-theme^="nagi-"] .pond-jump-label { display: inline; }
+html[data-theme^="nagi-"] #message-area .pond-date {
+  left: 50%;
+  transform: translate(-50%, -4px);
+  padding: .36rem .82rem;
+  opacity: 0;
+  pointer-events: none;
+  font-size: .75rem;
+  transition: opacity .16s ease, transform .16s ease;
+}
+html[data-theme^="nagi-"] #message-area .pond-date.show { opacity: 1; transform: translate(-50%, 0); }
+html[data-theme^="nagi-"] body.nagi-forum-view #message-area :is(#jump-to-bottom,.pond-date),
+html[data-pond-mobile] #message-area:has(#composer-plus-btn[aria-expanded="true"]) #jump-to-bottom { display: none; }
+
+/* Mobile composer. Use Haven's existing button elements, channel permissions
+   and shortcut handlers. Desktop and the explicit compact mode stay separate. */
+@media (max-width: 768px) {
+  html[data-pond-mobile] body:is(.nagi-kb-open,.ios-keyboard-open) #nagi-quick-strip { display: none !important; }
+  html[data-pond-mobile] #message-area #jump-to-bottom {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+  html[data-pond-mobile] #message-input-area.media-only #nagi-draft-tx-btn { display: none; }
+  html[data-pond-mobile] #message-input-area {
+    flex-wrap: nowrap;
+    column-gap: .125rem;
+    align-items: center;
+    padding-inline: .875rem !important;
+  }
+  html[data-pond-mobile] #message-input-area::before { border-radius: 1.55rem; }
+  html[data-pond-mobile] #composer-plus-btn {
+    order: -1;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex: 0 0 2.25rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--pond-accent-soft);
+    color: var(--pond-accent-ink);
+    line-height: 1;
+    font-size: 1.5rem;
+    font-weight: 400;
+    transition: transform .18s ease;
+  }
+  html[data-pond-mobile] #composer-plus-btn[aria-expanded="true"] { transform: rotate(45deg); }
+  html[data-pond-mobile] #message-input-area > #message-input {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 1rem;
+    padding-inline: .4rem;
+  }
+  html[data-pond-mobile] #message-input-area > #message-input[data-pond-autosize="native"] {
+    field-sizing: content;
+    height: auto !important;
+    min-height: 2rem;
+    max-height: 7.5rem;
+    overflow-y: auto !important;
+  }
+  html[data-pond-mobile] #message-input-area > #send-btn { order: 2; margin: 0; }
+  html[data-pond-mobile]:not([data-compact-composer]) #message-input-area > .input-actions-box {
+    order: 1;
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 35%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    gap: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  html[data-pond-mobile]:not([data-compact-composer]) #message-input-area > .input-actions-box > button {
+    width: 2.375rem;
+    min-width: 2.375rem;
+    height: 2.5rem;
+  }
+  html[data-pond-mobile] #nagi-draft-tx-btn { order: 50; }
+  html[data-pond-mobile]:not([data-compact-composer]) #message-input-area #nagi-draft-tx-btn {
+    background: transparent;
+    color: var(--pond-accent-ink);
+  }
+  html[data-pond-mobile] #message-input-area > #composer-overflow.open,
+  html[data-pond-mobile][data-compact-composer] #message-input-area > .input-actions-box.open {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .3rem;
+    position: absolute;
+    left: .5rem;
+    right: .5rem;
+    bottom: 100%;
+    margin: 0 0 .25rem;
+    padding: .625rem;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    max-height: min(45dvh, 18rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    border-radius: 1.4rem;
+    background: var(--pond-sheet);
+    box-shadow: var(--pond-shadow-float);
+    z-index: 100;
+  }
+  html[data-pond-mobile] #message-input-area > :is(.composer-overflow,.input-actions-box).open > button {
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 4.1rem;
+    padding: .5rem .1rem;
+    gap: .4rem;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--pond-accent-ink);
+    background: var(--pond-well);
+    border: 0;
+    border-radius: .875rem;
+  }
+  html[data-pond-mobile] #message-input-area > :is(.composer-overflow,.input-actions-box).open > button::after {
+    content: attr(data-pond-label);
+    white-space: normal;
+    text-align: center;
+    font-size: .75rem;
+    line-height: 1.2;
+  }
+  html[data-pond-mobile] #message-input-area .open > button:is(:active,[aria-pressed="true"],.active) {
+    background: var(--pond-accent-soft);
+  }
+  html[data-pond-mobile] #message-input-area:has(.composer-overflow button:is([aria-pressed="true"],.active,.recording)) #composer-plus-btn {
+    box-shadow: inset 0 0 0 2px var(--pond-accent-ink);
+  }
+  html[data-pond-mobile] #pond-camera-btn[hidden] { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  img.chat-image[data-pond-preview][data-lazy], #message-area .pond-date, #message-area #jump-to-bottom, #message-input-area #composer-plus-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+html.reduce-motion img.chat-image[data-pond-preview][data-lazy] { animation: none !important; }
+
+/* Message gestures share the four Pond palettes. The sheet lives in the
+   browser's top layer. Neither the hint nor the dialog adds a feed row. */
+#messages > .pond-swiping {
+  translate: var(--pond-swipe-x, 0) 0;
+  transition: none !important;
+}
+#messages > .pond-swiping .msg-dots-btn { visibility: hidden; }
+.pond-reply-hint {
+  position: fixed;
+  right: max(.875rem, env(safe-area-inset-right, 0px));
+  transform: translateY(-50%);
+  z-index: 99980;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--pond-accent-ink);
+  background: var(--pond-accent-soft);
+  box-shadow: var(--pond-shadow-card);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.pond-reply-hint.ready {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+.pond-message-sheet svg, .pond-reply-hint svg {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+dialog.pond-message-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  padding: 0;
+  border: none;
+  width: min(100% - 1.25rem, 29rem);
+  max-width: none;
+  max-height: 100%;
+  background: transparent;
+  overflow: visible;
+  color: var(--text-primary);
+  font: inherit;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  bottom: max(.625rem, env(safe-area-inset-bottom, 0px));
+}
+.pond-message-sheet::backdrop { background: rgba(15, 33, 25, .31); }
+.pond-sheet-card {
+  display: flex;
+  flex-direction: column;
+  gap: .625rem;
+  box-sizing: border-box;
+  max-height: 80vh;
+  max-height: min(80dvh, 100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1.5rem);
+  padding: .5rem .75rem .75rem;
+  border: 1px solid var(--pond-hairline);
+  border-radius: 1.625rem;
+  background: var(--pond-sheet);
+  box-shadow: 0 10px 38px rgba(13, 30, 21, .22);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .pond-sheet-card {
+    background: color-mix(in srgb, var(--pond-sheet) 89%, transparent);
+    -webkit-backdrop-filter: saturate(135%) blur(22px);
+    backdrop-filter: saturate(135%) blur(22px);
+  }
+}
+.pond-message-sheet .pond-sheet-card header:focus { outline: none; }
+.pond-sheet-card header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-left: .55rem;
+  gap: .625rem;
+}
+.pond-sheet-card strong {
+  font-size: .96rem;
+  color: var(--pond-accent-ink);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pond-sheet-card time {
+  flex-shrink: 0;
+  font-size: .76rem;
+  color: var(--text-muted);
+}
+.pond-sheet-card button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  border: none;
+  border-radius: .95rem;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1.3;
+  -webkit-tap-highlight-color: transparent;
+}
+.pond-sheet-card button:focus-visible { outline: 2px solid var(--pond-accent-ink); outline-offset: -2px; }
+.pond-sheet-card .pond-sheet-close {
+  margin-left: auto;
+  flex: 0 0 44px;
+  color: var(--text-secondary);
+}
+.pond-sheet-react {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: .25rem;
+  border-radius: 1.125rem;
+  background: var(--pond-well-alt);
+}
+.pond-sheet-react:empty { display: none; }
+.pond-sheet-react button { height: 3rem; padding: 0; font-size: 1.625rem; overflow: hidden; }
+.pond-sheet-react img { width: 1.75rem; height: 1.75rem; object-fit: contain; }
+.pond-sheet-react button[aria-pressed="true"] {
+  background: var(--pond-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--pond-accent-ink);
+}
+.pond-sheet-react .pond-more-emoji { color: var(--pond-accent-ink); }
+.pond-sheet-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .35rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.pond-sheet-actions button {
+  justify-content: flex-start;
+  padding: .72rem .875rem;
+  min-height: 3.125rem;
+  gap: .625rem;
+  overflow-wrap: anywhere;
+  background: var(--pond-well);
+  font-size: .89rem;
+  font-weight: 500;
+  text-align: left;
+}
+.pond-sheet-actions svg { color: var(--pond-accent-ink); }
+.pond-sheet-actions button[data-pond-action="more"]::before {
+  content: "•••";
+  width: 1.25rem;
+  text-align: center;
+  color: var(--pond-accent-ink);
+}
+.pond-sheet-actions button[data-pond-action="reply"] {
+  background: var(--pond-accent-soft);
+  color: var(--pond-accent-ink);
+  font-weight: 650;
+}
+.pond-sheet-actions button[data-pond-action="delete"] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--pond-sheet));
+}
+.pond-sheet-actions button[data-pond-action="delete"] svg { color: inherit; }
+.pond-sheet-card button:active { background: var(--pond-accent-soft); box-shadow: inset 0 0 0 2px var(--pond-accent-ring); }
+.pond-sheet-actions button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+#message-context-menu.pond-all-actions {
+  inset: auto 0 max(.625rem, env(safe-area-inset-bottom, 0px)) !important;
+  width: min(100% - 1.25rem, 29rem);
+  max-height: 80dvh;
+  margin: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--pond-sheet);
+  box-shadow: var(--pond-shadow-float), 0 0 0 100vmax rgba(15, 33, 25, .31);
+  border-radius: 1.375rem;
+  padding: .5rem;
+}
+#message-context-menu .pond-all-dismiss {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#message-context-menu.pond-all-actions button { min-height: 44px; }
+@keyframes pond-sheet-up {
+  from { transform: translateY(28px); opacity: .4; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.reduce-motion) .pond-message-sheet[open] { animation: pond-sheet-up .18s ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #messages > .pond-swiping { translate: none; }
+}
+html.reduce-motion #messages > .pond-swiping { translate: none; }
+
+/* Original image viewer. Gestures are confined to the open lightbox. */
+.pond-viewer-tools { display: none; }
+#image-lightbox .pond-lightbox-preview.lightbox-img-animate { transition: transform .15s ease-out; }
+@media (max-width: 768px), (pointer: coarse) {
+  #image-lightbox {
+    --viewer-edge: max(.875rem, env(safe-area-inset-left), env(safe-area-inset-right));
+    --viewer-bottom: max(1rem, env(safe-area-inset-bottom));
+    --viewer-top: max(.875rem, env(safe-area-inset-top));
+    overflow: hidden;
+    touch-action: none;
+    overscroll-behavior: contain;
+    background: rgba(5, 12, 10, .96);
+    color: #fff;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  #image-lightbox :is(.lightbox-img, .pond-lightbox-preview) {
+    max-width: 100%;
+    max-height: 100%;
+    max-height: calc(100dvh - var(--viewer-top) - var(--viewer-bottom) - 7.5rem);
+    border-radius: .25rem;
+    flex-shrink: 0;
+  }
+  #image-lightbox .pond-lightbox-preview {
+    pointer-events: auto;
+    z-index: 1;
+  }
+  #image-lightbox .pond-full-retry {
+    z-index: 2;
+    bottom: calc(var(--viewer-bottom) + 4.5rem);
+    min-height: 44px;
+  }
+  #image-lightbox .pond-viewer-tools {
+    position: absolute;
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    left: var(--viewer-edge);
+    right: var(--viewer-edge);
+    top: var(--viewer-top);
+    z-index: 10002;
+    pointer-events: none;
+  }
+  #image-lightbox .pond-viewer-tools button,
+  #image-lightbox .lightbox-zoom,
+  #image-lightbox .lightbox-nav {
+    background: rgb(39 50 46 / .84);
+    border: 1px solid rgb(255 255 255 / .15);
+    border-radius: 999px;
+    box-shadow: 0 2px 10px #0002;
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    opacity: 1;
+  }
+  #image-lightbox .pond-viewer-tools button {
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .4rem;
+    min-height: 44px;
+    min-width: 44px;
+    font: inherit;
+    font-size: .825rem;
+    font-weight: 600;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #image-lightbox .pond-viewer-close { justify-self: start; padding: 0; }
+  #image-lightbox .pond-viewer-tools .pond-viewer-save {
+    justify-self: end;
+    padding: .5rem .875rem;
+    color: #15382b;
+    background: #d3efde;
+    white-space: nowrap;
+  }
+  #image-lightbox .pond-viewer-save:disabled { opacity: .7; }
+  #image-lightbox .pond-viewer-tools .pond-viewer-save[data-state="failed"] { background: #ffe0ca; }
+  #image-lightbox:has(.pond-viewer-save[data-state="failed"]) .pond-full-retry { display: none; }
+  .pond-viewer-tools svg {
+    width: 1.2rem;
+    height: 1.2rem;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .pond-viewer-count {
+    color: white;
+    font: 600 .85rem/1.5 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 5px #000;
+  }
+  #image-lightbox .lightbox-nav,
+  #image-lightbox .lightbox-zoom {
+    bottom: var(--viewer-bottom);
+    top: auto;
+    min-height: 46px;
+  }
+  #image-lightbox .lightbox-nav { width: 46px; transform: none; }
+  #image-lightbox .lightbox-prev { left: var(--viewer-edge); }
+  #image-lightbox .lightbox-next { right: var(--viewer-edge); }
+  #image-lightbox .lightbox-nav:disabled { opacity: .35; pointer-events: auto; }
+  #image-lightbox .lightbox-zoom { padding: 0; gap: 0; }
+  #image-lightbox .lightbox-zoom button { height: 44px; min-width: 44px; }
+  #image-lightbox .lightbox-zoom-level { padding-inline: .5rem; }
+  #image-lightbox .lightbox-piece-votes { bottom: calc(var(--viewer-bottom) + 3.25rem); }
+  #image-lightbox button:not(:disabled):active { filter: brightness(1.25); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #image-lightbox, #image-lightbox .lightbox-img-animate { animation: none; transition: none; }
+}
+html.reduce-motion #image-lightbox .lightbox-img-animate { transition: none; }
+
+/* lounge-404. Keep the existing scrolling surface and message order.
+   The cover reserves its space before either the image or poster arrives. */
+.messages.forum-view .pond-lounge-toolbar .forum-view-toggle {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--pond-well, var(--bg-tertiary));
+  border-color: var(--pond-border-soft, var(--border));
+  border-radius: 999px;
+}
+.messages.forum-view .pond-lounge-toolbar .forum-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .34rem;
+  min-height: 34px;
+  min-width: 34px;
+  padding: .3rem .66rem;
+  font-size: .8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  border-radius: 999px;
+}
+.pond-lounge-toolbar .forum-view-btn svg { width: 1rem; height: 1rem; }
+.pond-lounge-toolbar .forum-view-btn:focus-visible { outline-offset: -2px; }
+.messages.forum-view .pond-lounge-toolbar .forum-new-post {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: .24rem;
+  border-radius: 999px;
+}
+.pond-lounge-toolbar .forum-new-post::before { content: '+'; font-size: 1.14rem; line-height: 1; }
+.pond-lounge-toolbar .forum-new-post.has-pond-draft::before { content: '✎'; }
+.forum-topics[data-lounge-view] .forum-topic:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.forum-topics[data-lounge-view] .forum-topic-snippet[hidden] { display: none !important; }
+.forum-topics[data-lounge-view] .forum-topic-thumb { position: relative; }
+.forum-topics[data-lounge-view] .pond-video-cover {
+  background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 25%, var(--bg-card)), var(--bg-tertiary));
+}
+.pond-video-cover img.pond-video-still {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  object-fit: cover;
+}
+.pond-video-icon svg { width: 1.15rem; height: 1.15rem; }
+.pond-video-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid #ffffff85;
+  border-radius: 50%;
+  color: #fff;
+  font-size: .84rem;
+  background: #15282496;
+}
+.forum-topics[data-lounge-view="list"] .forum-topic { align-items: center; }
+.forum-topics[data-lounge-view="list"] .forum-topic-thumb { order: 2; align-self: center; }
+.forum-topics[data-lounge-view="list"] .forum-topic-thumb-empty { display: none; }
+.forum-topics[data-lounge-view="list"] .forum-topic-body { align-self: stretch; gap: .34rem; }
+.forum-topics[data-lounge-view]:not([data-lounge-view="feed"]) .forum-topic-meta {
+  flex-wrap: wrap;
+  gap: .32rem .64rem;
+  min-width: 0;
+}
+.forum-topics[data-lounge-view] .forum-topic-author {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forum-topics[data-lounge-view] .forum-topic-snippet { overflow-wrap: anywhere; }
+.messages.forum-view .forum-topics[data-lounge-view="gallery"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .9rem;
+  align-items: stretch;
+}
+.messages.forum-view [data-lounge-view="gallery"] .forum-topic {
+  gap: 0 !important;
+  padding: 0 !important;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: hidden;
+}
+.messages.forum-view [data-lounge-view="gallery"] .forum-topic-thumb {
+  width: 100% !important;
+  height: auto !important;
+  flex: none !important;
+  aspect-ratio: 16 / 10;
+  border-radius: 0 !important;
+}
+.messages.forum-view [data-lounge-view="gallery"] .forum-thumb-img {
+  position: absolute;
+  inset: 0;
+  max-width: none !important;
+  max-height: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 0 !important;
+  object-fit: cover;
+}
+.forum-topics[data-lounge-view="gallery"] .forum-topic-thumb-empty::before {
+  content: '';
+  position: absolute;
+  inset: 12%;
+  background: url('/nagi/nagi-sleep.png') center / contain no-repeat;
+}
+.forum-topics[data-lounge-view="gallery"] .forum-topic-thumb-empty span { display: none; }
+.messages.forum-view [data-lounge-view="gallery"] .forum-topic-body {
+  flex: 1 1 auto !important;
+  padding: clamp(.58rem, 1.5vw, .95rem);
+  gap: .35rem;
+}
+.messages.forum-view [data-lounge-view="gallery"] .forum-topic-tags { overflow: hidden; flex-wrap: wrap; }
+.forum-topics[data-lounge-view="gallery"] .forum-tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.forum-topics[data-lounge-view="gallery"] .forum-topic-actions { margin-inline-start: auto; }
+.forum-topics[data-lounge-view="gallery"] .forum-topic-when { white-space: nowrap; }
+.pond-draft-status { color: var(--text-muted); font-size: .75rem; margin-inline-start: .55rem; }
+.forum-post-modal .modal-footer .pond-draft-discard { color: var(--text-muted); background: transparent; margin-inline-end: auto; }
+.forum-post-modal .modal-footer .pond-draft-discard[hidden] { display: none; }
+.pond-lounge-thread .thread-forum-title { overflow-wrap: anywhere; }
+.pond-lounge-thread .pond-author-filter {
+  flex: none;
+  border-radius: 999px;
+  min-height: 34px;
+  white-space: nowrap;
+  font-size: .8rem;
+}
+#thread-forum-bar.pond-lounge-thread button.pond-author-filter[aria-pressed="true"] {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-text, #fff) !important;
+}
+#thread-messages.pond-author-only .thread-message:not(.pond-by-author) { display: none !important; }
+@media (max-width: 768px) {
+  .messages.forum-view .pond-lounge-toolbar .forum-view-btn { padding-inline: .42rem; }
+  .messages.forum-view .pond-lounge-toolbar #forum-sort { max-width: 5.3rem; padding-inline: .34rem !important; }
+  .messages.forum-view .pond-lounge-toolbar .forum-view-btn[data-view="feed"] { order: 2; }
+  .messages.forum-view .pond-lounge-toolbar #forum-new-post { padding-inline: .58rem !important; }
+  .messages.forum-view .pond-lounge-toolbar .forum-view-btn[data-view="feed"] { padding-inline: .28rem; }
+  .messages.forum-view [data-lounge-view="gallery"] .forum-topic-thumb { aspect-ratio: 4 / 3; }
+  .messages.forum-view [data-lounge-view="gallery"] .forum-topic-meta { gap: .35rem .5rem !important; }
+  .messages.forum-view [data-lounge-view="gallery"] .forum-topic-title { font-size: .9rem !important; }
+  .messages.forum-view [data-lounge-view="gallery"] .forum-topic-snippet { font-size: .78rem !important; }
+  .messages.forum-view [data-lounge-view="gallery"] .forum-topic-actions { margin-inline-start: 0; }
+  .thread-forum-bar.pond-lounge-thread { flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .pond-lounge-thread .thread-forum-text { flex: 1 1 calc(100% - 4.5rem); }
+  .pond-lounge-thread .thread-forum-thumb { width: 3.25rem; height: 3.25rem; flex-basis: 3.25rem; }
+  .pond-lounge-thread .thread-forum-title { font-size: 1rem; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .pond-lounge-thread .thread-forum-layout { margin-inline-start: auto; }
+  .forum-post-modal:has(.pond-draft-status) :is(input[type="text"], textarea) { font-size: 16px; }
+  .forum-post-modal:has(.pond-draft-status) .modal-footer { flex-wrap: wrap; gap: .28rem; }
+  .forum-post-modal:has(.pond-draft-status) .modal-footer button { min-height: 38px; padding-inline: .65rem; }
+}

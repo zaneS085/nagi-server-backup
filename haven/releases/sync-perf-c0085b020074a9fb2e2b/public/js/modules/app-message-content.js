@@ -363,7 +363,7 @@ _formatContent(str, opts) {
     const idx = mdLinks.length;
     mdLinks.push((this._isImageHidden && this._isImageHidden(safeUrl))
       ? this._hiddenImagePlaceholder(safeUrl)
-      : `<img ${this._imgSrcAttr(safeUrl)} class="chat-image" alt="${alt || 'image'}">`);
+      : `<img ${this._lazySrcAttr(this._imgSrcAttr(safeUrl))} class="chat-image" alt="${alt || 'image'}">`);
     return ph('MDLINK', idx);
   });
   // [text](url)
@@ -387,7 +387,7 @@ _formatContent(str, opts) {
       if (this._isRemoteImageUrl(safeUrl)) {
         autoLinks.push((this._isImageHidden && this._isImageHidden(safeUrl))
           ? this._hiddenImagePlaceholder(safeUrl)
-          : `<img ${this._imgSrcAttr(safeUrl)} class="chat-image" alt="image" loading="lazy">`);
+          : `<img ${this._lazySrcAttr(this._imgSrcAttr(safeUrl))} class="chat-image" alt="image" loading="lazy">`);
       } else {
         autoLinks.push(`<a href="${this._escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer nofollow">${this._escapeHtml(safeUrl)}</a>`);
       }

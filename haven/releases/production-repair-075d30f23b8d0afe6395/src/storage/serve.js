@@ -10,6 +10,7 @@ const path = require('path');
 const mime = require('express').static.mime;
 const { UPLOADS_DIR } = require('../paths');
 const { isContainedRelPath } = require('./paths');
+const pond = require('../../pond-preview');
 
 const UPLOAD_MEDIA_EXTS = new Set([
   '.mp3', '.ogg', '.oga', '.wav', '.m4a', '.aac', '.flac', '.opus', '.weba',
@@ -158,6 +159,22 @@ function serveUploads(storage, canServe = null) {
     let meta;
     try { meta = await storage.head(rel); } catch (err) { return next(err); }
     if (!meta) return next();
+
+    const width = pond.requested(req);
+    if (width) {
+      const data = await pond.upload(storage, rel, meta, width);
+      if (data) {
+        // A soft-delete or a permission change during a queued conversion
+        // must not expose an obsolete preview.
+        if (canServe && canServe(req, rel) !== access) return res.status(404).end();
+        let current;
+        try { current = await storage.head(rel); } catch (err) { return next(err); }
+        if (!current || current.etag !== meta.etag) return res.status(404).end();
+        setSafetyHeaders(res, '.webp');
+        res.setHeader('Cache-Control', access === 'public' ? 'public, max-age=86400' : 'private, no-store');
+        return res.type('image/webp').send(data);
+      }
+    }
 
     const ext = path.extname(rel).toLowerCase();
     setSafetyHeaders(res, ext);

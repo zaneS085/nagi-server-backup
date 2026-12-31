@@ -17,6 +17,10 @@ services:
       PUBLIC_URL: https://source.zanes2006.top
     volumes:
       - haven_data:/data
+      - ./releases/pond-mobile-v1/pond-preview:/app/pond-preview:ro
+      - ./releases/pond-mobile-v1/src/storage/index.js:/app/src/storage/index.js:ro
+      - ./releases/pond-mobile-v1/public/js/modules/app-media.js:/app/public/js/modules/app-media.js:ro
+      - ./releases/pond-mobile-v1/public/js/modules/app-mobile.js:/app/public/js/modules/app-mobile.js:ro
       - /opt/haven/releases/launch-deps-ws-8.23.1/ws:/app/node_modules/ws:ro
       - /opt/haven/releases/launch-deps-ws-8.23.1/minimatch:/app/node_modules/minimatch:ro
       - /opt/haven/releases/launch-deps-ws-8.23.1/@isaacs/nonrecursive-glob-match:/app/node_modules/@isaacs/nonrecursive-glob-match:ro

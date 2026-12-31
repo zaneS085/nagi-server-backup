@@ -298,7 +298,7 @@ _openThread(parentId) {
 
   // Focus input
   const input = document.getElementById('thread-input');
-  if (input) input.focus();
+  if (input && !(this._pondThread && window.matchMedia('(pointer: coarse)').matches)) input.focus();
 },
 
 _setThreadPiPEnabled(enabled) {
@@ -472,6 +472,8 @@ _appendThreadMessage(msg, opts = {}) {
   // container, so we only ever group reply-against-reply.
   let threadCompact = false;
   const prevEl = target.lastElementChild;
+  const lounge = this._pondThread && this._pondThread.parentId === this._activeThreadParent;
+  const byAuthor = lounge && this._pondForumAuthor(msg) === this._pondThread.author;
   // The author's additions to a blog post read as more of the post, with no
   // name header of their own (#5742).
   if (this._forumBlogIsPart?.(msg)) {
@@ -480,6 +482,7 @@ _appendThreadMessage(msg, opts = {}) {
     // The same rule as the channel (message-grouping.js). A reply to the
     // thread's own first message counts as a plain message here.
     threadCompact = this._groupsWithPrevious(this._groupInfoFromElement(prevEl), toRoot ? { ...msg, reply_to: null } : msg);
+    if (lounge && byAuthor !== prevEl.classList.contains('pond-by-author')) threadCompact = false;
   }
 
   // A reply's picture shows its tags like a chat message does (#5682).
@@ -541,6 +544,7 @@ _appendThreadMessage(msg, opts = {}) {
     `;
   }
   if (msg.nsfw) this._applyMessageNsfw?.(el, true);
+  if (byAuthor) el.classList.add('pond-by-author');
   target.appendChild(el);
   if (target !== container) this._forumBlogRecount?.();
   // Link cards in threads, the same as in the channel (#5620).
@@ -551,6 +555,7 @@ _appendThreadMessage(msg, opts = {}) {
   try { this._setupVideos?.(el); } catch (err) { console.warn('[Thread] _setupVideos failed', err); }
   // Loading the thread lands at its end; a reply arriving later moves the
   // view only for a reader who is already there.
+  if (lounge && this._pondThread.only && !byAuthor) return;
   if (opts.live && this._threadAfterLiveReply) this._threadAfterLiveReply(container, gapBefore, msg);
   else container.scrollTop = container.scrollHeight;
 },

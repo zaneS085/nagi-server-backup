@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+home=/var/backups/haven-local
+container=haven-haven-1
+config=/etc/haven-backup
+install -d -m 0700 "$home"
+exec 9>"$home/.lock"
+flock -n 9 || exit 0
+
+scratch=$(mktemp -d "$home/.staging.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+
+docker inspect "$container" > "$scratch/container.json"
+data=$(python3 - "$scratch/container.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    mounts = json.load(f)[0]['Mounts']
+print(next(m['Source'] for m in mounts if m['Destination'] == '/data' and m['Type'] == 'volume'))
+PY
+)
+case "$data" in /var/lib/docker/volumes/*/_data) ;; *) echo "Unexpected Haven volume" >&2; exit 1 ;; esac
+
+stage="$scratch/archive"
+mkdir -p "$stage/data" "$stage/hostfs"
+consistent=false
+for attempt in 1 2 3; do
+  # Take a consistent database snapshot with SQLite's online backup API.
+  python3 - "$data" "$stage/data" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+with sqlite3.connect(f'{(src / "haven.db").as_uri()}?mode=ro', uri=True, timeout=15) as live:
+    with sqlite3.connect(dst / 'haven.db') as backup:
+        live.backup(backup)
+        if backup.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+            raise SystemExit('SQLite backup quick_check failed')
+PY
+  if ! rsync -a --delete --exclude '/haven.db*' --exclude '/auto-backups' \
+      --exclude '/media-cache' --exclude '/tmp-restore' --exclude '/crash.log' \
+      "$data/" "$stage/data/"; then
+    sleep 2
+    continue
+  fi
+  if python3 - "$stage/data" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+with sqlite3.connect(root / 'haven.db') as db:
+    files = db.execute("SELECT rel_path,bytes FROM media_objects WHERE state='live'").fetchall()
+    for rel, size in files:
+        file = root / 'uploads' / rel
+        if not file.resolve().is_relative_to((root / 'uploads').resolve()) or not file.is_file() or file.stat().st_size != size:
+            raise SystemExit('A live attachment changed while the backup was being copied')
+    print(f'Validated database and {len(files)} live attachments')
+PY
+  then
+    consistent=true
+    break
+  fi
+  sleep 2
+done
+test "$consistent" = true
+
+# Copy the compose configuration, all current bind mounts, and the identity
+# provider and Caddy files required by Haven into a separate host tree.
+python3 - "$scratch/container.json" "$stage" <<'PY'
+import json, re, shutil, sys
+from pathlib import Path
+with open(sys.argv[1]) as f:
+    info = json.load(f)[0]
+stage = Path(sys.argv[2])
+sources = {
+    Path('/opt/haven/compose.yaml'), Path('/opt/haven-discord-auth'),
+    Path('/etc/caddy/Caddyfile'), Path('/etc/haven-backup/recipient.pem'),
+    Path('/usr/local/sbin/haven-offsite-backup'),
+    Path('/etc/systemd/system/haven-offsite-backup.service'),
+    Path('/etc/systemd/system/haven-offsite-backup.timer'),
+}
+sources.update(Path('/etc/caddy').glob('haven-*.caddy'))
+for extra in (
+    Path('/opt/haven/translate.env'),
+    Path('/opt/haven/registration-token'),
+    Path('/var/www/haven-assets/pwa'),
+):
+    if extra.exists():
+        sources.add(extra)
+for uploader in (Path('/usr/local/sbin/haven-drive-upload'), Path('/usr/local/sbin/haven-azure-upload')):
+    if uploader.is_file():
+        sources.add(uploader)
+binds = [m for m in info['Mounts'] if m['Type'] == 'bind']
+frontend = next((Path(m['Source']) for m in binds if m['Destination'] == '/app/frontend-assets'), None)
+releases = set()
+if frontend:
+    for page in (frontend / 'pages').glob('*.html'):
+        releases.update(re.findall(r'/assets/([a-f0-9]+)/', page.read_text()))
+    if not all((frontend / 'assets' / release).is_dir() for release in releases):
+        raise SystemExit('A deployed page points to a missing asset release')
+sources.update(Path(m['Source']) for m in binds)
+for source in sorted(sources):
+    dest = stage / 'hostfs' / source.relative_to('/')
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if source == frontend and releases:
+        shutil.copytree(source, dest, symlinks=True, dirs_exist_ok=True,
+                        ignore=lambda folder, _: ['assets'] if Path(folder) == frontend else [])
+        (dest / 'assets').mkdir()
+        for release in sorted(releases):
+            shutil.copytree(source / 'assets' / release, dest / 'assets' / release, symlinks=True)
+        shutil.copystat(source / 'assets', dest / 'assets')
+    elif source.is_dir():
+        shutil.copytree(source, dest, symlinks=True, dirs_exist_ok=True)
+    else:
+        shutil.copy2(source, dest)
+metadata = {'image': info['Config']['Image'], 'image_id': info['Image'],
+            'mounts': [{'source': m['Source'], 'target': m['Destination']} for m in binds],
+            'public_asset_mirror': '/var/www/haven-assets/assets',
+            'frontend_releases': sorted(releases)}
+(stage / 'restore-manifest.json').write_text(json.dumps(metadata, indent=2) + '\n')
+PY
+
+name="haven-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.cms"
+archive="$home/$name"
+tar -C "$stage" -czf "$scratch/backup.tar.gz" .
+openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+  -in "$scratch/backup.tar.gz" -out "$scratch/backup.cms" "$config/recipient.pem"
+mv -n -- "$scratch/backup.cms" "$archive"
+test ! -e "$scratch/backup.cms"
+
+# Keep three local copies even if the transfer fails. The next scheduled run
+# creates a fresh backup. The receiver checks the length and hash before commit.
+find "$home" -maxdepth 1 -type f -name 'haven-*.tar.gz.cms' -printf '%f\n' |
+  LC_ALL=C sort -r | tail -n +4 |
+  while IFS= read -r old; do
+    [[ "$old" =~ ^haven-[0-9]{8}T[0-9]{6}Z\.tar\.gz\.cms$ ]] && rm -- "$home/$old"
+  done
+upload_rc=0
+if [ -x /usr/local/sbin/haven-drive-upload ]; then
+  /usr/local/sbin/haven-drive-upload "$archive" || upload_rc=$?
+else
+  printf 'Stored local encrypted backup %s; Google Drive authorization pending.\n' "$name"
+fi
+if [ -x /usr/local/sbin/haven-azure-upload ]; then
+  /usr/local/sbin/haven-azure-upload "$archive" || upload_rc=$?
+fi
+exit "$upload_rc"

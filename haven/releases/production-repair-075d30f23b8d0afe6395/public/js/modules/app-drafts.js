@@ -5,7 +5,8 @@
 
 const MAX_DRAFTS = 50;
 const MAX_LEN = 8000;
-const MAX_FORUM = 30000;
+// Cap the serialized JSON, allowing for escaped text, title and tag metadata.
+const MAX_FORUM = 200000;
 const FORUM = 'forum:';
 const cap = (code) => (code.startsWith(FORUM) ? MAX_FORUM : MAX_LEN);
 
@@ -32,7 +33,7 @@ _draftStore() {
 },
 
 _draftPersist() {
-  try { localStorage.setItem(this._draftKey(), JSON.stringify(this._draftStore())); } catch { /* private mode or full storage: drafts last for this visit */ }
+  try { localStorage.setItem(this._draftKey(), JSON.stringify(this._draftStore())); return true; } catch { return false; }
 },
 
 // Remember a channel's text (empty text forgets it). The newest go last, so
@@ -55,7 +56,7 @@ _forumDraftGet(code) {
 _forumDraftKeep(code, d) {
   if (!code) return;
   this._draftKeep(FORUM + code, d && ((d.title || '').trim() || (d.body || '').trim()) ? JSON.stringify({ title: d.title || '', body: d.body || '', tags: d.tags || [], nsfw: !!d.nsfw }) : '');
-  this._draftPersist();
+  return this._draftPersist();
 },
 // Sending empties the box without an input event, so the text that went out
 // would otherwise stay saved and come back as a draft on the next visit.

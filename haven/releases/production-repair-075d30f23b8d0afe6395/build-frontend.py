@@ -32,6 +32,11 @@ for root in FOLDERS:
             assets[source.relative_to(PUBLIC).as_posix()] = source.read_bytes()
 
 assets['emoji-keywords.json'] = (PUBLIC / 'emoji-keywords.json').read_bytes()
+# These frontend-only overrides live beside this builder. Read them
+# explicitly because the base image's /app/public copy predates the overlays.
+for name in ('app-composer.js', 'app-image-zoom.js', 'app-forum.js', 'app-threads.js', 'app-drafts.js'):
+    rel = 'js/modules/' + name
+    assets[rel] = (Path(__file__).resolve().parent / 'public' / rel).read_bytes()
 _nagi_ui = Path('/opt/haven/nagi-ui')
 for _src_rel, _dst_rel in (
     ('nagi-frame-studio.js', 'js/nagi-frame-studio.js'),

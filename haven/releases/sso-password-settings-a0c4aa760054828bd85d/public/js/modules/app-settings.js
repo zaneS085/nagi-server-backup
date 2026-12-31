@@ -6,10 +6,18 @@
 const COMPOSER_BUTTONS = { upload: 'media.upload_file_title', emoji: 'app.input_bar.emoji_btn', gif: 'app.input_bar.gif_btn', poll: 'app.input_bar.poll_btn', time: 'app.input_bar.time_btn', format: 'app.input_bar.format_btn', voice: 'app.input_bar.voice_btn', 'self-destruct': 'app.input_bar.self_destruct_btn', silent: 'app.input_bar.silent_btn', highlight: 'app.input_bar.highlight_btn', burn: 'app.input_bar.burn_btn' };
 export default {
 
+_pondMobileComposer() {
+  return !!window.matchMedia?.('(max-width: 768px)').matches &&
+    /^nagi-(?:moss|mint|cocoa|night)$/.test(document.documentElement.dataset?.theme);
+},
+_composerLayoutKey() {
+  return this._pondMobileComposer() ? 'haven_composer_buttons_mobile' : 'haven_composer_buttons';
+},
 _composerButtonsCfg() {
   let c;
-  try { c = JSON.parse(localStorage.getItem('haven_composer_buttons') || '{}') || {}; } catch { c = {}; }
+  try { c = JSON.parse(localStorage.getItem(this._composerLayoutKey()) || '{}') || {}; } catch { c = {}; }
   const keys = Object.keys(COMPOSER_BUTTONS);
+  if (!Array.isArray(c.folded) && this._pondMobileComposer()) c.folded = keys.filter(k => k !== 'emoji');
   return { order: [...new Set([...(Array.isArray(c.order) ? c.order : []), ...keys])].filter(k => keys.includes(k)), folded: (Array.isArray(c.folded) ? c.folded : []).filter(k => keys.includes(k)) };
 },
 _applyComposerButtons() {
@@ -19,6 +27,12 @@ _applyComposerButtons() {
   const root = document.documentElement;
   const { order, folded } = this._composerButtonsCfg();
   const compact = root.hasAttribute('data-compact-composer');
+  const mobile = this._pondMobileComposer();
+  const zh = (window.i18n?.locale || root.lang || '').startsWith('zh');
+  const labels = zh
+    ? { upload:'图片/文件', emoji:'表情', gif:'动图', poll:'投票', time:'时间戳', format:'格式', voice:'语音', 'self-destruct':'定时销毁', silent:'静音', highlight:'公告', burn:'阅后即焚' }
+    : { upload:'Upload', emoji:'Emoji', gif:'GIFs', poll:'Poll', time:'Time', format:'Format', voice:'Voice', 'self-destruct':'Expire', silent:'Silent', highlight:'Official', burn:'Burn' };
+  root.toggleAttribute('data-pond-mobile', mobile);
   this._composerBoxOrigin = this._composerBoxOrigin || [...box.children];
   this._composerBoxOrigin.forEach(el => box.appendChild(el));
   const custom = folded.length > 0 || order.some((k, i) => k !== Object.keys(COMPOSER_BUTTONS)[i]);
@@ -27,16 +41,27 @@ _applyComposerButtons() {
     if (!b) return;
     b.style.order = custom ? String(i + 1) : '';
     if (!compact && folded.includes(k)) menu.appendChild(b);
+    if (mobile) b.dataset.pondLabel = labels[k];
   });
+  const camera = document.getElementById('pond-camera-btn');
+  if (camera) {
+    if (mobile) {
+      const label = zh ? '拍摄' : 'Camera';
+      camera.setAttribute('aria-label', label);
+      camera.dataset.pondLabel = label;
+      (compact ? box : menu).appendChild(camera);
+      camera.hidden = document.getElementById('upload-btn')?.style.display === 'none';
+    } else camera.remove();
+  }
   root.toggleAttribute('data-composer-custom', custom);
-  const shown = [...menu.children].some(b => b.style.display !== 'none');
+  const shown = [...menu.children].some(b => !b.hidden && b.style.display !== 'none');
   root.toggleAttribute('data-composer-folded', shown);
   if (!shown) this._closeComposerMenu?.();
 },
 _setupComposerButtons() {
   const list = document.getElementById('composer-buttons-list');
   const save = (cfg) => {
-    localStorage.setItem('haven_composer_buttons', JSON.stringify(cfg));
+    localStorage.setItem(this._composerLayoutKey(), JSON.stringify(cfg));
     this._applyComposerButtons();
     render();
   };
@@ -63,12 +88,42 @@ _setupComposerButtons() {
     save(cfg);
   });
   document.getElementById('composer-buttons-reset')?.addEventListener('click', () => {
-    localStorage.removeItem('haven_composer_buttons');
+    localStorage.removeItem(this._composerLayoutKey());
     this._applyComposerButtons();
     render();
   });
-  this._applyComposerButtons();
-  render();
+  const upload = document.getElementById('upload-btn');
+  const camera = document.createElement('button');
+  camera.id = 'pond-camera-btn';
+  camera.type = 'button';
+  camera.style.order = '1';
+  camera.innerHTML = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>';
+  camera.addEventListener('click', () => {
+    const channel = this.currentChannel;
+    if (!channel || !upload || upload.disabled || upload.style.display === 'none') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.setAttribute('capture', 'environment');
+    input.onchange = () => {
+      if (this.currentChannel === channel && input.files?.length) this._queueComposerFiles(input.files);
+    };
+    input.click();
+  });
+  const apply = () => {
+    this._closeComposerMenu?.();
+    if (this._pondMobileComposer()) document.getElementById('composer-overflow')?.appendChild(camera);
+    this._applyComposerButtons();
+    render();
+  };
+  window.matchMedia?.('(max-width: 768px)').addEventListener('change', apply);
+  new MutationObserver(apply).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-theme', 'lang']
+  });
+  if (upload) new MutationObserver(() => {
+    camera.hidden = upload.style.display === 'none';
+  }).observe(upload, { attributes: true, attributeFilter: ['style'] });
+  apply();
 },
 _bindSettings() {
   // ── Settings popout modal ────────────────────────────
@@ -317,13 +372,28 @@ _bindSettings() {
       const menu = document.documentElement.hasAttribute('data-compact-composer') ? actionsBox : overflow;
       const open = !menu.classList.contains('open');
       this._closeComposerMenu();
+      if (open && this._pondMobileComposer()) {
+        document.getElementById('message-input')?.blur();
+        for (const id of ['emoji-picker', 'gif-picker', 'format-picker']) {
+          const el = document.getElementById(id);
+          if (el) el.style.display = 'none';
+        }
+      }
       menu.classList.toggle('open', open);
+      plusBtn.setAttribute('aria-controls', menu.id || (menu.id = 'composer-tools'));
       plusBtn.setAttribute('aria-expanded', String(open));
     });
     // Picking a tool closes the menu; the tool's own picker takes over.
     menus.forEach(m => m.addEventListener('click', (e) => {
       if ((m === overflow || document.documentElement.hasAttribute('data-compact-composer')) && e.target.closest('button')) setTimeout(() => this._closeComposerMenu(), 0);
-    }));
+    }, true));
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && plusBtn.getAttribute('aria-expanded') === 'true') {
+        e.stopImmediatePropagation();
+        this._closeComposerMenu();
+        plusBtn.focus({ preventScroll: true });
+      }
+    }, true);
     document.addEventListener('click', (e) => {
       if (menus.some(m => m.classList.contains('open')) && !e.target.closest('.input-actions-box, .composer-overflow') && e.target !== plusBtn) this._closeComposerMenu();
     });

@@ -473,7 +473,8 @@ _listenMessageChanges() {
       msgEls.forEach((msgEl) => {
         const contentEl = msgEl.querySelector('.message-content, .thread-msg-content');
         if (!contentEl) return;
-        contentEl.innerHTML = this._formatContent(this._roleMenuText(data.messageId, displayContent), { e2e: wasE2E });
+        const html = this._formatContent(this._roleMenuText(data.messageId, displayContent), { e2e: wasE2E });
+        if (!data.mediaOnly || wasE2E || !this._pondAdoptCopy?.(contentEl, html)) contentEl.innerHTML = html;
         msgEl.dataset.rawContent = displayContent;
         let editedTag = msgEl.querySelector('.edited-tag');
         if (!data.mediaOnly && !editedTag) {

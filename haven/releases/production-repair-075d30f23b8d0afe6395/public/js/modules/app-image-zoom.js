@@ -1,7 +1,8 @@
 // Zoom and pan for the image lightbox. The mouse wheel and a pinch zoom
 // toward the pointer, a drag pans, a double-click or double-tap toggles
 // between fit and 2.5x, + - 0 work from the keyboard, and on a touch screen
-// a sideways swipe at fit steps to the next or previous picture. Every way of
+// a sideways swipe at fit steps to the next or previous picture. A deliberate
+// downward swipe closes only at fit, never at the end of a pinch. Every way of
 // opening a picture (chat, threads, the DM pop-out, search, the media
 // gallery, profile avatars) shares #image-lightbox, so this one file covers
 // them all. app-media.js calls _imageZoomReset whenever the picture changes
@@ -61,6 +62,10 @@ _izSwipeDir(dx, dy) {
   return dx < 0 ? 1 : -1;
 },
 
+_izDismiss(dx, dy, height) {
+  return dy >= Math.max(64, Math.min(120, height * 0.14)) && dy > Math.abs(dx) * 1.6;
+},
+
 // Pure: the zoom factor for one wheel event. Lines and pages become pixels;
 // a trackpad pinch arrives as a ctrl+wheel with small deltas, so it gets a
 // stronger response.
@@ -88,17 +93,19 @@ _setupImageZoom() {
     outBtn: document.getElementById('lightbox-zoom-out'),
   };
   const isOpen = () => lb.style.display !== 'none';
-  const geom = () => ({
-    cx: img.offsetLeft + img.offsetWidth / 2,
-    cy: img.offsetTop + img.offsetHeight / 2,
-    w: img.offsetWidth,
-    h: img.offsetHeight,
-    vw: lb.clientWidth,
-    vh: lb.clientHeight,
-  });
+  // The already decoded preview can be pinched even before the full image
+  // arrives. Both use the same transform and share the centre of the viewer.
+  const picture = () => lb.querySelector('.pond-lightbox-preview') || img;
+  const geom = () => {
+    const node = picture();
+    const w = node.offsetWidth, h = node.offsetHeight;
+    return { cx: node.offsetLeft + w / 2, cy: node.offsetTop + h / 2,
+      w, h, vw: lb.clientWidth, vh: lb.clientHeight };
+  };
   const zoomAt = (scale, px, py, animate) => {
-    if (!img.offsetWidth) return; // nothing loaded yet
-    iz.st = this._izZoomAround(iz.st, scale, px, py, geom());
+    const box = geom();
+    if (!box.w || !box.h) return;
+    iz.st = this._izZoomAround(iz.st, scale, px, py, box);
     this._izApply(animate);
   };
   const zoomByStep = (f) => zoomAt(iz.st.scale * f, lb.clientWidth / 2, lb.clientHeight / 2, true);
@@ -116,16 +123,25 @@ _setupImageZoom() {
   }, { passive: false });
 
   lb.addEventListener('pointerdown', (e) => {
-    if (!isOpen() || e.target.closest('button')) return;
+    if (!isOpen()) return;
+    iz.eatClickUntil = 0;
+    if (e.target.closest('button, .lightbox-zoom, .lightbox-piece-votes')) {
+      iz.lastTap = null;
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     iz.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (iz.pointers.size === 1) {
       iz.gesture = {
         x0: e.clientX, y0: e.clientY, tx0: iz.st.tx, ty0: iz.st.ty,
-        moved: false, panning: false, onImage: e.target === img,
-        canSwipe: e.pointerType !== 'mouse' && iz.st.scale === 1 && (this._getLightboxImages?.().length || 0) > 1,
+        moved: false, panning: false, onImage: e.target === img || e.target === picture(),
+        touch: e.pointerType === 'touch',
+        atFit: e.pointerType !== 'mouse' && iz.st.scale === 1,
+        started: performance.now(),
       };
     } else if (iz.pointers.size === 2) {
+      iz.lastTap = null;
+      this._izApply(false);
       const [p, q] = [...iz.pointers.values()];
       iz.gesture = {
         pinch: true, moved: true,
@@ -134,6 +150,10 @@ _setupImageZoom() {
         st0: { ...iz.st },
       };
       lb.classList.add('is-panning');
+    } else {
+      // Three or more fingers cancel this gesture until all fingers lift.
+      iz.gesture = { cancelled: true, moved: true };
+      this._izApply(false);
     }
     // Stops the browser starting a text selection under a mouse drag.
     if (e.pointerType === 'mouse' && iz.st.scale > 1) e.preventDefault();
@@ -142,13 +162,14 @@ _setupImageZoom() {
   lb.addEventListener('pointermove', (e) => {
     const p = iz.pointers.get(e.pointerId);
     const g = iz.gesture;
-    if (!p || !g) return;
+    if (!p || !g || g.cancelled) return;
     p.x = e.clientX; p.y = e.clientY;
     if (g.pinch) {
-      if (iz.pointers.size < 2 || !img.offsetWidth) return;
+      if (iz.pointers.size !== 2) return;
       const [a, b] = [...iz.pointers.values()];
       const d = Math.hypot(b.x - a.x, b.y - a.y);
       const box = geom();
+      if (!box.w || !box.h) return;
       const z = this._izZoomAround(g.st0, g.st0.scale * d / g.d0, g.mx0, g.my0, box);
       iz.st = this._izClamp({
         scale: z.scale,
@@ -159,22 +180,33 @@ _setupImageZoom() {
       return;
     }
     const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
-    if (!g.moved && Math.hypot(dx, dy) > DRAG_SLOP) {
+    if (!g.moved && Math.hypot(dx, dy) > (g.touch ? 9 : DRAG_SLOP)) {
       g.moved = true;
       if (iz.st.scale > 1) {
         g.panning = true;
         lb.classList.add('is-panning');
         // Touch pointers are captured by the browser already.
         if (e.pointerType === 'mouse') lb.setPointerCapture(e.pointerId);
+      } else if (g.atFit) {
+        if (Math.abs(dx) > Math.abs(dy) * 1.35) g.swiping = true;
+        else if (g.touch && dy > Math.abs(dx) * 1.5) g.down = true;
       }
     }
     if (g.panning) {
       iz.st = this._izClamp({ scale: iz.st.scale, tx: g.tx0 + dx, ty: g.ty0 + dy }, geom());
       this._izApply(false);
-    } else if (g.moved && g.canSwipe) {
-      g.swiping = true;
-      img.classList.remove('lightbox-img-animate');
-      img.style.transform = `translateX(${dx}px)`;
+    } else if (g.swiping || g.down) {
+      const node = picture();
+      node.classList.remove('lightbox-img-animate');
+      if (g.down) {
+        const distance = Math.max(0, dy);
+        const progress = Math.min(1, distance / (lb.clientHeight * 0.52));
+        node.style.transform = `translateY(${distance}px) scale(${1 - progress * 0.18})`;
+        lb.style.backgroundColor = `rgba(5, 12, 10, ${0.96 - progress * 0.68})`;
+      } else {
+        const end = document.getElementById(dx < 0 ? 'lightbox-next' : 'lightbox-prev')?.disabled;
+        node.style.transform = `translateX(${end ? dx * 0.2 : dx}px)`;
+      }
     }
   });
 
@@ -182,7 +214,13 @@ _setupImageZoom() {
     if (!iz.pointers.has(e.pointerId)) return;
     iz.pointers.delete(e.pointerId);
     const g = iz.gesture;
-    if (iz.pointers.size === 1 && g && g.pinch) {
+    if (cancelled && g) {
+      g.cancelled = true;
+      g.moved = true;
+      iz.lastTap = null;
+      this._izApply(false);
+    }
+    if (iz.pointers.size === 1 && g?.pinch && !g.cancelled) {
       // One finger lifted off a pinch: the other carries on as a pan.
       const [rest] = [...iz.pointers.values()];
       iz.gesture = { x0: rest.x, y0: rest.y, tx0: iz.st.tx, ty0: iz.st.ty, moved: true, panning: iz.st.scale > 1, onImage: false };
@@ -196,15 +234,18 @@ _setupImageZoom() {
       // The click that follows a drag or pinch is not a backdrop click.
       iz.eatClickUntil = performance.now() + 400;
       iz.lastTap = null;
-      if (g.swiping) {
+      if (!g.cancelled && (g.swiping || g.down)) {
         const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
-        const dir = !cancelled && this._izSwipeDir(dx, dy);
-        if (dir) this._lightboxNavigate(dir);
-        else this._izApply(true);
+        if (g.down && this._izDismiss(dx, dy, lb.clientHeight)) {
+          this._closeLightbox();
+          return;
+        }
+        const dir = g.swiping && this._izSwipeDir(dx, dy);
+        if (!dir || !this._lightboxNavigate(dir)) this._izApply(true);
       }
       return;
     }
-    if (cancelled || !g.onImage) { iz.lastTap = null; return; }
+    if (cancelled || !g.onImage || performance.now() - g.started > DOUBLE_TAP_MS) { iz.lastTap = null; return; }
     const now = performance.now();
     const last = iz.lastTap;
     if (last && now - last.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < DOUBLE_TAP_PX) {
@@ -251,11 +292,13 @@ _setupImageZoom() {
     this._izApply(true);
   });
 
-  window.addEventListener('resize', () => {
+  const reclamp = () => {
     if (!isOpen() || iz.st.scale === 1) return;
     iz.st = this._izClamp(iz.st, geom());
     this._izApply(false);
-  });
+  };
+  window.addEventListener('resize', reclamp);
+  img.addEventListener('load', () => requestAnimationFrame(reclamp));
 
   this._izApply(false);
 },
@@ -264,10 +307,16 @@ _izApply(animate) {
   const iz = this._iz;
   if (!iz) return;
   const { img, lb, st } = iz;
-  img.classList.toggle('lightbox-img-animate', !!animate);
-  img.style.transform = st.scale === 1 ? '' : `translate(${st.tx}px, ${st.ty}px) scale(${st.scale})`;
+  lb.style.removeProperty('background-color');
+  const transform = st.scale === 1 ? '' : `translate(${st.tx}px, ${st.ty}px) scale(${st.scale})`;
+  for (const node of [img, lb.querySelector('.pond-lightbox-preview')]) {
+    if (!node) continue;
+    node.classList.toggle('lightbox-img-animate', !!animate);
+    node.style.transform = transform;
+  }
   lb.classList.toggle('is-zoomed', st.scale > 1);
-  if (iz.level) iz.level.textContent = `${Math.round(st.scale * 100)}%`;
+  const level = `${Math.round(st.scale * 100)}%`;
+  if (iz.level && iz.level.textContent !== level) iz.level.textContent = level;
   if (iz.inBtn) iz.inBtn.disabled = st.scale >= MAX_SCALE;
   if (iz.outBtn) iz.outBtn.disabled = st.scale <= MIN_SCALE;
 },

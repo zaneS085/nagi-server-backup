@@ -2,6 +2,7 @@
 // remote images for clients so their own addresses never reach other sites.
 
 const { verifyToken } = require('../auth');
+const pond = require('../../pond-preview');
 const { youTubeVideoId } = require('../youtubeLink');
 const { absoluteHttpUrl, cleanPreviewUrls } = require('../previewUrls');
 
@@ -165,7 +166,17 @@ module.exports = function registerLinkPreview(deps) {
 
     // Serve straight from disk when we already hold it: no upstream request,
     // so a link that has since expired or gone offline still renders.
-    const send = (item) => {
+    const send = async (item) => {
+      const width = pond.requested(req);
+      if (width) {
+        const data = await pond.proxy(item, width).catch(() => null);
+        if (data) {
+          res.set('Cache-Control', 'private, no-store');
+          res.set('X-Content-Type-Options', 'nosniff');
+          res.set('Cross-Origin-Resource-Policy', 'same-origin');
+          return res.type('image/webp').send(data);
+        }
+      }
       res.set('Content-Type', item.type);
       res.set('Content-Length', String(item.size));
       // Immutable: the cache key is a hash of the source URL, so a given proxy

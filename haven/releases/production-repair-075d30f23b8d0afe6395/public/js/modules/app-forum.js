@@ -12,6 +12,15 @@
 
 export default {
 
+_pondLounge(code = this.currentChannel) {
+  const channel = this.channels?.find(c => c.code === code);
+  return !!(channel?.is_forum && !channel.is_dm && channel.name?.toLowerCase() === 'lounge-404');
+},
+
+_pondForumLabel(zh, en) {
+  return /^zh/i.test(window.i18n?.locale || document.documentElement.lang) ? zh : en;
+},
+
 _isForumChannel(code) {
   const ch = this.channels && this.channels.find(c => c.code === (code || this.currentChannel));
   return !!(ch && ch.is_forum && !ch.is_dm);
@@ -81,13 +90,18 @@ _applyForumChrome(container, prefs) {
   const p = prefs || this._forumPrefs();
   const el = container || document.getElementById('messages');
   if (!el) return p;
-  el.classList.toggle('forum-gallery', p.view === 'gallery');
+  // Use Haven's existing gallery preference and layout lock. The lounge
+  // keeps captions below a two-column cover instead of over a variable tile.
+  const lounge = this._pondLounge();
+  el.classList.toggle('forum-gallery', !lounge && p.view === 'gallery');
+  const grid = el.querySelector('.forum-topics');
+  if (grid && lounge) grid.dataset.loungeView = p.view;
   el.classList.toggle('forum-feed', p.view === 'feed');
   el.style.setProperty('--forum-tile', `${p.tile}rem`);
   el.style.setProperty('--forum-shape', this._tileShapes()[p.shape] || '1 / 1');
   el.classList.toggle('forum-shape-fit', p.shape === 'square-fit');
   el.dataset.forumTile = p.tile <= 9 ? 'small' : p.tile >= 20 ? 'large' : 'medium';
-  document.querySelectorAll('#forum-toolbar .forum-tile-size').forEach(w => { w.hidden = p.view !== 'gallery'; });
+  document.querySelectorAll('#forum-toolbar .forum-tile-size').forEach(w => { w.hidden = lounge || p.view !== 'gallery'; });
   return p;
 },
 _forumAvatarHtml(msg) {
@@ -141,14 +155,106 @@ _forumTitleOf(msg) {
 _forumSnippetOf(msg) {
   const lines = String(msg.content || '').split('\n').map(l => l.trim()).filter(l => l && !this._isImageUrl(l) && !/^(?:spoiler-img:)?\[file:/.test(l));
   const body = msg.title ? lines.join(' ') : lines.slice(1).join(' ');
+  if (this._pondLounge() && msg.title && body === msg.title) return '';
   return this._maskSpoilers(body).replace(/[*_`>#]/g, '').slice(0, 220);
+},
+
+// Match the composer and card. Ignore text spoilers, hidden images, encrypted
+// attachments and code. Never unwrap a private or spoilered attachment URL.
+_pondForumPictures(body) {
+  const pictures = [];
+  if (this._hideMediaOn?.()) return pictures;
+  const text = String(body || '').replace(/\|\|[\s\S]*?(?:\|\||$)|```[\s\S]*?(?:```|$)|`[^`\n]*`/g, ' ');
+  for (const line of text.split('\n')) {
+    if (/^\s*(?:spoiler-img:|e2e-img:)/.test(line)) continue;
+    const raw = line.replace(/(?:!\[[^\]]*\]|\[file:[^\]]*\])\(([^|\s)]+)(?:\|[^)]*)?\)/g, ' $1 ');
+    for (const url of raw.split(/\s+/)) {
+      if (!/^(?:\/uploads\/|https?:\/\/)/i.test(url) || !this._isImageUrl(url)) continue;
+      if (!this._isImageHidden?.(url) && !pictures.includes(url)) pictures.push(url);
+      if (pictures.length >= 7) return pictures;
+    }
+  }
+  return pictures;
+},
+
+// Video-only topics use one still per local attachment. Decode only visible
+// covers, never play the video. Cache small results and coalesce concurrent
+// requests when a live reply replaces its card.
+_pondVideoStill(src) {
+  const cache = this._pondForumStills ||= new Map();
+  if (cache.has(src)) return cache.get(src);
+  const still = new Promise(resolve => {
+    const video = document.createElement('video');
+    video.muted = video.playsInline = true;
+    video.preload = 'metadata';
+    const finish = result => {
+      clearTimeout(timer);
+      video.onloadedmetadata = video.onseeked = video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), 6500);
+    video.onerror = () => finish(null);
+    video.onloadedmetadata = () => {
+      if (!video.videoWidth || !video.videoHeight || !(video.duration > 0)) return finish(null);
+      video.currentTime = Math.min(.25, video.duration / 10);
+    };
+    video.onseeked = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        // Some WebKit codecs report metadata but return transparent pixels.
+        // Keep the play glyph instead of converting that into a black JPEG.
+        if (!ctx.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data[3]) return finish(null);
+        finish(canvas.toDataURL('image/jpeg', .75));
+      } catch { finish(null); }
+    };
+    video.src = src;
+  });
+  if (cache.size >= 32) cache.delete(cache.keys().next().value);
+  cache.set(src, still);
+  return still;
+},
+
+_pondForumVideo(el, msg) {
+  if (this._hideMediaOn?.() || msg.nsfw) return;
+  const video = String(msg.content || '').replace(/\|\|[\s\S]*?(?:\|\||$)/g, '')
+    .match(/^\s*(?:\[file:[^\]\n]*\]\()?(\/uploads\/[\w.-]+\.(?:mov|mp4|m4v|webm))(?:\|[^)\n]*\)|\))?\s*$/im)?.[1];
+  if (!video || this._isImageHidden?.(video)) return;
+  const cover = el.querySelector('.forum-topic-thumb');
+  cover.classList.remove('forum-topic-thumb-empty');
+  cover.classList.add('pond-video-cover');
+  cover.innerHTML = `<span class="pond-video-icon" role="img" aria-label="${this._pondForumLabel('视频', 'Video')}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z" fill="currentColor"/></svg></span>`;
+  if (navigator.connection?.saveData || !window.IntersectionObserver) return;
+  const observer = new IntersectionObserver(async entries => {
+    if (!entries.some(e => e.isIntersecting)) return;
+    observer.disconnect();
+    if (!cover.isConnected || this._hideMediaOn?.()) return;
+    const still = await this._pondVideoStill(video);
+    if (!cover.isConnected || !still || this._hideMediaOn?.() || this._isImageHidden?.(video)) return;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.className = 'pond-video-still';
+    img.src = still;
+    cover.prepend(img);
+  }, { root: document.getElementById('messages') });
+  observer.observe(cover);
 },
 
 _forumThumbOf(msg) {
   // Hide media: the card shows its plain placeholder instead.
   if (this._hideMediaOn?.()) return null;
   const content = String(msg.content || '');
-  for (const line of content.split(/\s+/)) {
+  const lounge = this._pondLounge();
+  if (lounge) {
+    const [image] = this._pondForumPictures(content);
+    if (image) return image;
+  } else for (const line of content.split(/\s+/)) {
     const l = line.trim();
     if (!l || l.startsWith('e2e-img:') || l.startsWith('spoiler-img:')) continue;
     if (this._isImageUrl(l)) return l;
@@ -157,7 +263,7 @@ _forumThumbOf(msg) {
   // own picture, such as a video's thumbnail (#5745).
   const lead = this._forumLeadLinkOf(msg);
   const lp = lead ? this._forumLinkPreviewOf(lead) : null;
-  return lp && typeof lp.image === 'string' && /^https?:\/\//i.test(lp.image) ? lp.image : null;
+  return lp && typeof lp.image === 'string' && /^https?:\/\//i.test(lp.image) && !this._isImageHidden?.(lp.image) ? lp.image : null;
 },
 
 // The link a post opens with, when its first line is nothing but a link.
@@ -221,6 +327,7 @@ _renderForum(messages) {
   const grid = document.createElement('div');
   grid.className = 'forum-topics';
   grid.id = 'forum-topics';
+  if (this._pondLounge(code)) grid.dataset.loungeView = p.view;
   const topics = this._forumSortTopics((messages || []).filter(m => m && !m.thread_id && (m.type || 'user') === 'user' && !this._forumTopicHidden(m)));
   for (const m of topics) { this._forumTopics.set(m.id, m); grid.appendChild(this._createForumTopicEl(m)); }
   container.appendChild(grid);
@@ -299,12 +406,43 @@ _forumToolbarEl(code) {
       </select>
       ${p.tags.length ? `<button type="button" class="forum-tag-clear" id="forum-tag-clear">${t('forum.clear_tags')}</button>` : ''}
     </div>` : ''}`;
+  if (this._pondLounge(code)) {
+    bar.classList.add('pond-lounge-toolbar');
+    this._pondForumDraftBadge(code, bar);
+    const toggle = bar.querySelector('.forum-view-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-label', this._pondForumLabel('帖子视图', 'Topic layout'));
+      const buttons = [
+        ['list', this._pondForumLabel('列表', 'List'), 'M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12'],
+        ['gallery', this._pondForumLabel('双列', 'Cards'), 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+        ['feed', t('forum.view_feed'), 'M3 3h18v7H3zM3 14h18v7H3z'],
+      ];
+      for (const [view, label, path] of buttons) {
+        const button = toggle.querySelector(`[data-view="${view}"]`);
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.setAttribute('aria-pressed', String(p.view === view));
+        button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+        if (view !== 'feed') button.append(label);
+      }
+      toggle.parentNode.prepend(toggle);
+    }
+  }
   bar.querySelector('#forum-new-post').addEventListener('click', () => this._openForumComposer());
   bar.querySelector('#forum-sort').addEventListener('change', (e) => { this._setForumPrefs(code, { sort: e.target.value }); this._forumReload(); });
   bar.querySelectorAll('.forum-view-btn').forEach(b => b.addEventListener('click', () => {
+    const scroller = document.getElementById('messages');
+    const top = bar.getBoundingClientRect().bottom;
+    const anchor = this._pondLounge(code) && scroller.scrollTop > 0 &&
+      [...scroller.querySelectorAll('.forum-topic')].find(row => row.getBoundingClientRect().bottom > top);
+    const offset = anchor && anchor.getBoundingClientRect().top;
     const next = this._setForumPrefs(code, { view: this._forumParseView(b.dataset.view) });
-    bar.querySelectorAll('.forum-view-btn').forEach(x => x.classList.toggle('active', x === b));
-    this._applyForumChrome(document.getElementById('messages'), next);
+    bar.querySelectorAll('.forum-view-btn').forEach(x => {
+      x.classList.toggle('active', x === b);
+      x.setAttribute('aria-pressed', String(x === b));
+    });
+    this._applyForumChrome(scroller, next);
+    if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - offset;
     this._lazyMedia && this._lazyPump && this._lazyPump();
   }));
   bar.querySelector('#forum-mark-read')?.addEventListener('click', () => {
@@ -387,6 +525,17 @@ _createForumTopicEl(msg) {
       </div>
     </div>`;
   this._forumBindVotes?.(el, msg);
+  if (this._pondLounge()) {
+    if (!thumb) this._pondForumVideo(el, msg);
+    const snippet = el.querySelector('.forum-topic-snippet');
+    if (!snippet.textContent) snippet.hidden = true;
+    el.tabIndex = 0;
+    el.addEventListener('keydown', e => {
+      if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      el.click();
+    });
+  }
   this._forumLoadLinkPreview(msg);
   el.addEventListener('click', (e) => {
     if (e.target.closest('.forum-topic-edit')) { e.stopPropagation(); this._forumEditTopicMeta(msg.id); return; }
@@ -716,8 +865,97 @@ _forumAppendOlder(messages) {
 
 // ── New Post composer ──────────────────────────────────────
 
+_pondForumDraftBadge(code, toolbar = document.getElementById('forum-toolbar')) {
+  if (code !== this.currentChannel) return;
+  const button = toolbar?.querySelector('#forum-new-post');
+  if (!button) return;
+  const saved = !!this._forumDraftGet(code);
+  button.classList.toggle('has-pond-draft', saved);
+  button.textContent = saved ? this._pondForumLabel('继续草稿', 'Resume draft') : this._pondForumLabel('发新帖', 'New post');
+},
+
+_pondForumAutosave(overlay, code, draft, read) {
+  const label = this._pondForumLabel.bind(this);
+  const status = document.createElement('span');
+  status.className = 'pond-draft-status';
+  status.setAttribute('role', 'status');
+  overlay.querySelector('.modal-header h3').after(status);
+  const discard = document.createElement('button');
+  discard.type = 'button';
+  discard.className = 'pond-draft-discard btn-sm';
+  discard.textContent = label('丢弃草稿', 'Discard draft');
+  overlay.querySelector('.modal-footer').prepend(discard);
+  const save = overlay.querySelector('#forum-post-cancel');
+  save.textContent = label('保存并关闭', 'Save & close');
+  const empty = label('自动保存到本机', 'Autosaves here');
+  const controller = new AbortController();
+  const options = { signal: controller.signal };
+  let timer, dirty = false;
+  const flush = () => {
+    clearTimeout(timer);
+    if (!dirty) return;
+    dirty = false;
+    const stored = this._forumDraftKeep(code, read());
+    discard.hidden = !this._forumDraftGet(code);
+    status.textContent = discard.hidden ? empty : stored ? label('已保存到本机', 'Saved here') : label('仅本次可用', 'Session only');
+    this._pondForumDraftBadge(code);
+  };
+  const queue = () => {
+    if (!dirty) status.textContent = label('保存中…', 'Saving…');
+    dirty = true;
+    clearTimeout(timer);
+    timer = setTimeout(flush, 240);
+  };
+  const close = () => {
+    flush();
+    controller.abort();
+    overlay.remove();
+  };
+  status.textContent = draft ? label('已恢复草稿', 'Draft restored') : empty;
+  discard.hidden = !draft;
+  if (draft && !this._forumDraftGet(code)) { dirty = true; flush(); }
+  window.addEventListener('pagehide', flush, options);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); }, options);
+  overlay.addEventListener('focusout', flush);
+  overlay.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.isComposing) { e.stopPropagation(); close(); }
+  });
+  save.addEventListener('click', close);
+  discard.addEventListener('click', async () => {
+    if (!await this._showConfirmModal(label('丢弃这篇草稿？', 'Discard this draft?'), '', { danger: true, confirmLabel: discard.textContent })) return;
+    if (!overlay.isConnected) return;
+    dirty = false;
+    this._forumDraftKeep(code, null);
+    this._pondForumDraftBadge(code);
+    close();
+  });
+  return { queue, flush, close };
+},
+
+// Haven broadcasts the accepted topic back to the sender. A timeout,
+// rejection, disconnect or an intervening edit must leave the draft intact.
+_pondForumAwaitPost(post, content) {
+  const socket = this.socket;
+  const saved = JSON.stringify(this._forumDraftGet(post.code));
+  const userId = this.user.id;
+  const stop = () => { clearTimeout(timer); socket.off('new-message', accepted); };
+  const accepted = ({ channelCode, message }) => {
+    if (channelCode !== post.code || message?.user_id !== userId || message.thread_id ||
+        (message.title || '') !== post.title.replace(/\s+/g, ' ') || message.content !== content) return;
+    stop();
+    if (this._forumPostDraft === post) this._forumPostDraft = null;
+    if (this.user?.id !== userId || JSON.stringify(this._forumDraftGet(post.code)) !== saved) return;
+    this._forumDraftKeep(post.code, null);
+    this._pondForumDraftBadge(post.code);
+  };
+  const timer = setTimeout(stop, 45000);
+  socket.on('new-message', accepted);
+},
+
 _openForumComposer(existing = null, draft = null) {
   const code = this.currentChannel;
+  const lounge = this._pondLounge(code);
+  if (lounge && document.getElementById('forum-post-modal')) return;
   const tags = this._forumTagsOf(code);
   draft = existing ? null : (draft || this._forumDraftGet(code));
   const picked = new Set(existing && Array.isArray(existing.tags) ? existing.tags : ((draft && draft.tags) || []).filter(n => tags.some(tg => tg.name === n)));
@@ -752,11 +990,13 @@ _openForumComposer(existing = null, draft = null) {
       <div class="modal-footer">${canDelete ? `<button type="button" class="btn-sm btn-danger forum-post-delete" id="forum-post-delete">🗑️ ${t('forum.delete_topic')}</button>` : ''}<button type="button" class="btn-sm" id="forum-post-cancel">${t('modals.common.cancel')}</button><button type="button" class="btn-sm btn-accent" id="forum-post-go">${existing ? t('modals.common.save') : t('forum.post')}</button></div>
     </div>`;
   document.body.appendChild(overlay);
-  let titleEl;
-  const keep = () => !existing && this._forumDraftKeep(code, { title: titleEl.value, body: overlay.querySelector('#forum-post-body')?.value, tags: [...picked], nsfw: !!overlay.querySelector('#forum-post-nsfw')?.checked });
-  const close = () => overlay.remove();
+  const titleEl = overlay.querySelector('#forum-post-title');
+  const read = () => ({ title: titleEl.value, body: overlay.querySelector('#forum-post-body')?.value, tags: [...picked], nsfw: !!overlay.querySelector('#forum-post-nsfw')?.checked });
+  const autosave = lounge && !existing && this._pondForumAutosave(overlay, code, draft, read);
+  const keep = () => !existing && (autosave ? autosave.queue() : this._forumDraftKeep(code, read()));
+  const close = () => autosave ? autosave.close() : overlay.remove();
   overlay.querySelector('.modal-close').addEventListener('click', close);
-  overlay.querySelector('#forum-post-cancel').addEventListener('click', () => { !existing && this._forumDraftKeep(code, null); close(); });
+  if (!autosave) overlay.querySelector('#forum-post-cancel').addEventListener('click', () => { !existing && this._forumDraftKeep(code, null); close(); });
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   overlay.querySelectorAll('.forum-tag-chip').forEach(c => c.addEventListener('click', () => {
     const name = c.dataset.tag;
@@ -768,8 +1008,15 @@ _openForumComposer(existing = null, draft = null) {
   if (bodyInput) {
     const fileInput = overlay.querySelector('#forum-post-file');
     const thumbs = overlay.querySelector('#forum-post-thumbs');
-    const paintThumbs = () => this._forumComposerThumbs(bodyInput.value, thumbs);
-    bodyInput.addEventListener('input', paintThumbs);
+    let thumbTimer;
+    const paintThumbs = () => {
+      if (bodyInput.isConnected) this._forumComposerThumbs(bodyInput.value, thumbs);
+    };
+    bodyInput.addEventListener('input', e => {
+      if (!lounge) return paintThumbs();
+      clearTimeout(thumbTimer);
+      if (!e.isComposing) thumbTimer = setTimeout(paintThumbs, 220);
+    });
     paintThumbs();
     overlay.querySelector('#forum-post-attach')?.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => { this._forumUploadIntoBody(fileInput.files, bodyInput, code); fileInput.value = ''; });
@@ -795,7 +1042,6 @@ _openForumComposer(existing = null, draft = null) {
     this.socket.emit('delete-message', { messageId: existing.id, attachments: this._getMessageAttachments?.(existing.id) });
     close();
   });
-  titleEl = overlay.querySelector('#forum-post-title');
   titleEl.focus();
   overlay.addEventListener('input', keep);
   overlay.querySelector('#forum-post-go').addEventListener('click', () => {
@@ -819,14 +1065,24 @@ _openForumComposer(existing = null, draft = null) {
     if (!title && !body) { titleEl.focus(); return; }
     const nsfw = !!overlay.querySelector('#forum-post-nsfw')?.checked;
     // Kept for a moment so a refusal can reopen the post as it was (#5742).
-    this._forumPostDraft = { code, title, body, tags: [...picked], nsfw, at: Date.now() };
-    this._forumDraftKeep(code, null);
+    if (autosave) {
+      autosave.flush();
+      if (!this.socket.connected) {
+        this._showToast(this._pondForumLabel('连接已断开，草稿已保留', 'Offline. Your draft was kept.'), 'info');
+        return;
+      }
+      this._forumPostDraft = { code, title, body, tags: [...picked], nsfw, at: Date.now() };
+    } else {
+      this._forumPostDraft = { code, title, body, tags: [...picked], nsfw, at: Date.now() };
+      this._forumDraftKeep(code, null);
+    }
     // Blog mode: several pictures or files in one new post become one piece
     // each, so every one can be tagged and commented on (#5763). The post
     // keeps its text and the first file; the rest follow as the author's own
     // additions once the post exists.
     const { first, rest } = this._forumBlogOn?.(code) ? this._forumSplitAttachments(body) : { first: body, rest: [] };
     if (rest.length) this._forumQueueBlogParts(code, rest);
+    if (autosave) this._pondForumAwaitPost(this._forumPostDraft, first || title);
     this.socket.emit('send-message', { code, content: first || title, title: title || undefined, tags: [...picked], nsfw });
     this.notifications && this.notifications.play && this.notifications.play('sent');
     close();
@@ -839,18 +1095,24 @@ _openForumComposer(existing = null, draft = null) {
 // card shows the title alone.
 _forumComposerThumbs(body, holder) {
   if (!holder) return;
-  const pics = [];
-  for (const word of String(body || '').split(/\s+/)) {
+  const lounge = this._pondLounge();
+  const pics = lounge ? this._pondForumPictures(body) : [];
+  if (!lounge) for (const word of String(body || '').split(/\s+/)) {
     const w = word.trim();
     if (!w || w.startsWith('e2e-img:') || w.startsWith('spoiler-img:')) continue;
     if (this._isImageUrl(w) && !pics.includes(w)) pics.push(w);
+  }
+  if (lounge) {
+    const key = JSON.stringify(pics);
+    if (holder.dataset.pondPictures === key) return;
+    holder.dataset.pondPictures = key;
   }
   if (!pics.length) {
     holder.innerHTML = `<small class="settings-hint">${t('forum.thumb_none')}</small>`;
     return;
   }
   const shown = pics.slice(0, 6);
-  holder.innerHTML = shown.map((url, i) => `<span class="forum-thumb-item${i === 0 ? ' forum-thumb-first' : ''}"><img ${this._imgSrcAttr(url)} alt="">${i === 0 ? `<span class="forum-thumb-badge">${t('forum.thumb_badge')}</span>` : ''}</span>`).join('')
+  holder.innerHTML = shown.map((url, i) => `<span class="forum-thumb-item${i === 0 ? ' forum-thumb-first' : ''}"><img ${this._imgSrcAttr(lounge ? this._pondPreviewUrl(url, 160) : url)} alt="">${i === 0 ? `<span class="forum-thumb-badge">${t('forum.thumb_badge')}</span>` : ''}</span>`).join('')
     + (pics.length > shown.length ? `<span class="forum-thumb-more">+${pics.length - shown.length}</span>` : '');
 },
 
@@ -920,7 +1182,7 @@ async _forumUploadIntoBody(fileList, textarea, code) {
       const caret = before.length + insert.length;
       textarea.setSelectionRange(caret, caret);
       textarea.focus();
-      textarea.dispatchEvent(new Event('input'));
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
     } catch (err) {
       if (!err?.aborted) this._showToast(err?.message || t('toasts.upload_failed'), 'error');
     } finally {
@@ -1004,12 +1266,56 @@ _forumTopicFullPref() {
   return localStorage.getItem('haven_forum_topic_full') !== '0';
 },
 
+// Bridged posts have a null user_id. An avatar on Discord's CDN can
+// identify the author across nickname changes without sending any new IDs
+// to the browser. Never compare two missing user IDs as equal.
+_pondForumAuthor(msg) {
+  if (!msg || msg.imported_from) return '';
+  if (!msg.is_webhook && !msg.from_discord) {
+    return Number(msg.user_id) > 0 ? 'user:' + msg.user_id : '';
+  }
+  const avatar = msg.webhook_avatar || msg.avatar || '';
+  const discord = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:avatars\/(\d{15,21})\/|guilds\/\d+\/users\/(\d{15,21})\/avatars\/)/i.exec(avatar);
+  if (discord) return 'discord:' + (discord[1] || discord[2]);
+  const name = msg.webhook_username || String(msg.username || '').replace(/^\[BOT\]\s*/i, '');
+  return name ? 'hook:' + JSON.stringify([name, avatar.split('?')[0]]) : '';
+},
+
+_pondAuthorFilter(button, state) {
+  const box = document.getElementById('thread-messages');
+  if (!box || state !== this._pondThread) return;
+  const was = state.only;
+  const bounds = box.getBoundingClientRect();
+  const visible = [...box.querySelectorAll('.thread-topic-body, .thread-message')].find(row => {
+    const r = row.getBoundingClientRect();
+    return r.height && r.bottom > bounds.top && r.top < bounds.bottom;
+  });
+  if (!was) state.anchor = visible && { el: visible, top: visible.getBoundingClientRect().top - bounds.top };
+  state.only = !was;
+  box.classList.toggle('pond-author-only', state.only);
+  button.setAttribute('aria-pressed', String(state.only));
+  if (state.only) {
+    box.scrollTop = 0;
+  } else if (state.anchor?.el.isConnected) {
+    box.scrollTop += state.anchor.el.getBoundingClientRect().top - bounds.top - state.anchor.top;
+    state.anchor = null;
+  }
+  this._resetThreadJump?.();
+  this._lazyPump?.();
+},
+
 _forumApplyThreadChrome(parentId) {
   const panel = document.getElementById('thread-panel');
   const bar = document.getElementById('thread-forum-bar');
   const icon = panel && panel.querySelector('.thread-panel-icon');
   if (!panel || !bar) return;
   const topic = parentId && this._forumActive && this._forumTopics ? this._forumTopics.get(parentId) : null;
+  const author = topic && this._pondLounge() && this._pondForumAuthor(topic);
+  if (!author || this._pondThread?.parentId !== parentId) {
+    this._pondThread = author ? { parentId, author, only: false } : null;
+    document.getElementById('thread-messages')?.classList.remove('pond-author-only');
+  }
+  bar.classList.toggle('pond-lounge-thread', !!author);
   if (!topic) {
     panel.classList.remove('thread-panel-forum');
     panel.style.removeProperty('--thread-forum-left');
@@ -1031,7 +1337,8 @@ _forumApplyThreadChrome(parentId) {
 
   const tagsOf = this._forumTagsOf();
   const tags = Array.isArray(topic.tags) ? topic.tags : [];
-  const thumb = this._forumThumbOf(topic);
+  const picture = this._forumThumbOf(topic);
+  const thumb = author && picture ? this._pondPreviewUrl(picture, 160) : picture;
   const flags = [
     topic.nsfw ? `<span class="forum-tag forum-tag-nsfw" title="${this._escapeHtml(t('forum.nsfw'))}">🔞</span>` : '',
     topic.is_archived ? `<span class="forum-tag forum-tag-protected" title="${this._escapeHtml(t('app.messages.protected'))}">🛡️</span>` : '',
@@ -1050,6 +1357,21 @@ _forumApplyThreadChrome(parentId) {
     ${this._forumCanEditTopic(topic) ? this._forumCloseButtonHtml(topic) : ''}
     <button type="button" class="btn-sm thread-forum-layout" title="${this._escapeHtml(t(full ? 'thread_runtime.forum_side_title' : 'thread_runtime.forum_full_title'))}">${t(full ? 'thread_runtime.forum_side' : 'thread_runtime.forum_full')}</button>`;
   bar.style.display = 'flex';
+  if (author) {
+    const state = this._pondThread;
+    const meta = bar.querySelector('.thread-forum-meta');
+    if (topic.is_webhook && meta?.firstChild?.nodeType === 3) {
+      meta.firstChild.textContent = meta.firstChild.textContent.replace(/^\[BOT\]\s*/i, '');
+    }
+    const filter = document.createElement('button');
+    filter.type = 'button';
+    filter.className = 'btn-sm pond-author-filter';
+    filter.textContent = this._pondForumLabel('只看楼主', 'Author only');
+    filter.setAttribute('aria-pressed', String(state.only));
+    filter.setAttribute('aria-controls', 'thread-messages');
+    filter.addEventListener('click', () => this._pondAuthorFilter(filter, state));
+    bar.querySelector('.thread-forum-text').after(filter);
+  }
   this._forumBindVotes?.(bar, topic);
   bar.querySelector('.forum-close-btn')?.addEventListener('click', () => this._forumSetClosed(topic, !topic.closed));
   bar.querySelector('.thread-forum-layout').addEventListener('click', () => {
